@@ -40,6 +40,8 @@ fn is_task_write(channel: &str) -> bool {
         channel,
         "task:create"
             | "task:update"
+            | "task:add-reminder-rule"
+            | "task:remove-reminder-rule"
             | "task:bulk-change"
             | "task:restore"
             | "task:delete"
@@ -95,10 +97,13 @@ async fn run_domain(app: &AppHandle, channel: &str, args: &[Value]) -> Result<Va
     );
     if channel == "settings:set"
         && args.first().and_then(Value::as_str).is_some_and(|k| {
-            k.starts_with("backup.") || k.starts_with("reminders.") || k.starts_with("calendar.")
+            k == "review.weekly"
+                || k.starts_with("backup.")
+                || k.starts_with("reminders.")
+                || k.starts_with("calendar.")
         })
     {
-        bail!("Use the dedicated backup or Apple integration command");
+        bail!("Use the dedicated review, backup or Apple integration command");
     }
     // The native lifecycle also covers provider changes from onboarding.
     let model_key = match channel {
@@ -195,6 +200,7 @@ async fn route(window: &WebviewWindow, channel: &str, args: &[Value]) -> Result<
             .map_err(anyhow::Error::msg);
     }
     match group {
+        "review" => chat::review(app, channel, args, None).await,
         "chat" | "ollama" | "api-keys" => chat::dispatch(app, channel, args)
             .await
             .map_err(anyhow::Error::msg),
@@ -299,6 +305,7 @@ pub fn run() {
             }
             apple::start(app.handle());
             backup::start(app.handle());
+            chat::start_board_review(app.handle());
             cli::start(app.handle())?;
             let handle = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || {

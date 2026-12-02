@@ -41,6 +41,7 @@ pub(super) struct Schedule {
     pub offset: Option<String>,
     pub times: Vec<String>,
     pub rules: Vec<ReminderSpec>,
+    pub paused_until: Option<i64>,
 }
 
 impl Schedule {
@@ -72,7 +73,27 @@ impl Schedule {
         }
     }
 
+    pub(super) fn allowed(&self, alarm: &Alarm, due: Option<&str>) -> bool {
+        let Some(until) = self.paused_until else {
+            return true;
+        };
+        let at = match alarm {
+            Alarm::Absolute { epoch } => Some(*epoch),
+            Alarm::Before { minutes } => due
+                .and_then(dates::due)
+                .map(|d| d.timestamp() - i64::from(*minutes) * 60),
+        };
+        at.is_some_and(|at| at >= until)
+    }
+
     pub fn alarms(&self, due: Option<&str>) -> BTreeSet<Alarm> {
+        self.all_alarms(due)
+            .into_iter()
+            .filter(|a| self.allowed(a, due))
+            .collect()
+    }
+
+    fn all_alarms(&self, due: Option<&str>) -> BTreeSet<Alarm> {
         let mut alarms: BTreeSet<_> = self
             .rules
             .iter()
@@ -87,6 +108,13 @@ impl Schedule {
 
     // Keep the user's clock/offset representation when the phone changed a different alarm.
     pub fn pulled(&self, due: Option<&str>, remote: &BTreeSet<Alarm>) -> Result<Value> {
+        // Alarms withheld on this Mac still belong to the task when other phone edits arrive.
+        let mut remote = remote.clone();
+        remote.extend(
+            self.all_alarms(due)
+                .into_iter()
+                .filter(|a| !self.allowed(a, due)),
+        );
         let mut added = remote.clone();
         let mut offset = "off";
         if due.is_some() {

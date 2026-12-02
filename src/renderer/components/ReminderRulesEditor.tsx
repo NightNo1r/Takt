@@ -1,23 +1,28 @@
 import { t, useT, getLocale } from '../lib/i18n';
 import { useState } from 'react';
 import { Pencil, X } from 'lucide-react';
+import { ReminderWindow, validWindow, weekdays } from './ReminderWindow';
 import type { ReminderRule } from '../../types/models';
 
 type Props = {
   rules: readonly ReminderRule[];
   hasDue: boolean;
   hasPlan?: boolean;
+  expanded?: boolean;
   onChange: (rules: ReminderRule[]) => void | Promise<void>;
 };
 
-const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
 const kinds = { planned: 'At planned start', before: 'Before deadline', interval: 'Repeat every', absolute: 'On a date', daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' };
 const field = 'rounded border border-border bg-background px-1.5 py-1 text-xs';
 
 function label(rule: ReminderRule) {
   switch (rule.kind) {
     case 'planned': return t('At planned start');
-    case 'interval': return t('Every {minutes} min until done', { minutes: rule.minutes });
+    case 'interval': {
+      const interval = t('Every {minutes} min until done', { minutes: rule.minutes });
+      return rule.window ? `${interval} · ${rule.window.weekdays.map(d => t(weekdays[d-1])).join(', ')} ${rule.window.start}–${rule.window.end}` : interval;
+    }
     case 'before': return rule.minutes ? t('{minutes} min before deadline', { minutes: rule.minutes }) : t('At deadline');
     case 'absolute': return new Date(rule.at).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' });
     case 'daily': return t('Daily at {time}', { time: rule.time });
@@ -38,7 +43,7 @@ function blank(kind: ReminderRule['kind']): ReminderRule {
   }
 }
 
-export function ReminderRulesEditor({ rules, hasDue, hasPlan = false, onChange }: Props) {
+export function ReminderRulesEditor({ rules, hasDue, hasPlan = false, expanded, onChange }: Props) {
   const t = useT();
   const [index, setIndex] = useState<number | null>(null);
   const [draft, setDraft] = useState<ReminderRule>(blank(hasDue ? 'before' : 'daily'));
@@ -63,13 +68,13 @@ export function ReminderRulesEditor({ rules, hasDue, hasPlan = false, onChange }
     } else { setDraft(rule); }
     setIndex(position);
   }
-  const valid = draft.kind === 'planned' ? hasPlan : draft.kind === 'interval' ? Number.isInteger(draft.minutes) && draft.minutes >= 1 && draft.minutes <= 10080 :
+  const valid = draft.kind === 'planned' ? hasPlan : draft.kind === 'interval' ? Number.isInteger(draft.minutes) && draft.minutes >= 1 && draft.minutes <= 10080 && validWindow(draft.window) :
     draft.kind === 'before' ? hasDue && Number.isInteger(draft.minutes) && draft.minutes >= 0 :
     draft.kind === 'absolute' ? Number.isFinite(Date.parse(draft.at)) :
     !!draft.time && (draft.kind !== 'weekly' || draft.weekdays.length > 0) &&
       (draft.kind !== 'monthly' || (Number.isInteger(draft.day) && draft.day >= 1 && draft.day <= 31));
   return (
-    <details className="space-y-2 p-2 text-xs">
+    <details open={expanded} className="space-y-2 p-2 text-xs">
       <summary className="cursor-pointer">{t('Reminder rules')}{rules.length > 0 && ` · ${rules.length}`}</summary>
       <fieldset disabled={saving} className="space-y-2">
         {rules.map((rule, position) => (
@@ -87,6 +92,7 @@ export function ReminderRulesEditor({ rules, hasDue, hasPlan = false, onChange }
             value={draft.at} onChange={e => setDraft({ ...draft, at: e.target.value })}/>}
           {(draft.kind === 'before' || draft.kind === 'interval') && <label><input type="number" min={draft.kind === 'before' ? 0 : 1} aria-label={draft.kind === 'before' ? t('Minutes before deadline') : t('Interval minutes')} className={`${field} w-20`}
             value={Number.isFinite(draft.minutes) ? draft.minutes : ''} onChange={e => setDraft({ ...draft, minutes: e.target.valueAsNumber })}/> {draft.kind === 'before' ? t('min before') : t('min until done')}</label>}
+          {draft.kind === 'interval' && <ReminderWindow value={draft.window} onChange={window => setDraft({ ...draft, window })}/>}
           {draft.kind === 'monthly' && <label>{t('Day')} <input type="number" min="1" max="31" aria-label={t('Day of month')} className={`${field} w-12`}
             value={Number.isFinite(draft.day) ? draft.day : ''} onChange={e => setDraft({ ...draft, day: e.target.valueAsNumber })}/></label>}
           {draft.kind === 'weekly' && <div className="flex flex-wrap gap-1">{weekdays.map((day, i) => <label key={day}>

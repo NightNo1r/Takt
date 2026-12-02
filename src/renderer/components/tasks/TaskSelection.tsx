@@ -1,6 +1,7 @@
 import { useT } from '../../lib/i18n';
 import { createContext, useContext, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { isTerminalStatus, type Task, type TaskStatus } from '../../../types/models';
+import { ReminderRulesEditor } from '../ReminderRulesEditor';
+import { isTerminalStatus, type ReminderRule, type Task, type TaskStatus } from '../../../types/models';
 import { useTaskStore } from '../../stores/taskStore';
 import { selectStatusLabel, useTaskStatusConfigStore } from '../../stores/taskStatusConfigStore';
 
@@ -65,7 +66,8 @@ export function TaskSelection({ visibleTasks, allTasks, subtaskCandidates = allT
   const bulkChange = useTaskStore(state => state.bulkChange);
   const statuses = useTaskStatusConfigStore(state => state.config);
   const [selection, setSelection] = useState<Set<string> | null>(null);
-  const [pending, setPending] = useState<TaskStatus | 'delete' | null>(null);
+  const [pending, setPending] = useState<TaskStatus | 'delete' | 'remind' | null>(null);
+  const [rules, setRules] = useState<ReminderRule[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const anchor = useRef<string | null>(null);
@@ -81,7 +83,7 @@ export function TaskSelection({ visibleTasks, allTasks, subtaskCandidates = allT
     setSelection(new Set(selected.map(task => task.id)));
     setPending(null);
   }
-  if (pending && pending !== 'delete' && !statusOptions.includes(pending)) { setPending(null); }
+  if (pending && pending !== 'delete' && pending !== 'remind' && !statusOptions.includes(pending)) { setPending(null); }
 
   function toggle(id: string, range: boolean) {
     if (busy) { return; }
@@ -132,7 +134,11 @@ export function TaskSelection({ visibleTasks, allTasks, subtaskCandidates = allT
     setError('');
     try {
       const ids = selected.map(task => task.id);
-      await bulkChange(pending === 'delete' ? { ids, delete: true } : { ids, status: pending });
+      if (pending === 'remind') {
+        await bulkChange({ ids, addReminderRules: rules });
+      } else {
+        await bulkChange(pending === 'delete' ? { ids, delete: true } : { ids, status: pending });
+      }
       close();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -145,7 +151,8 @@ export function TaskSelection({ visibleTasks, allTasks, subtaskCandidates = allT
   const changing = new Set(selected.filter(task => task.status !== pending).map(task => task.id));
   const otherChildren = allTasks.filter(task => task.parentId && changing.has(task.parentId) && !selection?.has(task.id));
   const openChildren = otherChildren.filter(task => !isTerminalStatus(task.status ?? 'active'));
-  const blocked = (pending === 'delete' || pending === 'done') && openChildren.length > 0;
+  const openSelection = selected.length > 0 && selected.every(task => !isTerminalStatus(task.status ?? 'inbox'));
+  const blocked = pending === 'remind' ? !openSelection || !rules.length : (pending === 'delete' || pending === 'done') && openChildren.length > 0;
   const count = t(selected.length === 1 ? '{count} task' : '{count} tasks', { count: selected.length });
 
   return (
@@ -159,7 +166,7 @@ export function TaskSelection({ visibleTasks, allTasks, subtaskCandidates = allT
             if (pending) { setPending(null); } else { close(); }
           }
         }}>
-        {(active || visibleTasks.length > 0) && <div className="sticky top-0 z-10 h-8 bg-background">
+        {(active || visibleTasks.length > 0) && <div className="sticky top-0 z-10 min-h-8 bg-background">
           {active ? <fieldset disabled={busy} aria-busy={busy} className="bg-background">
             <div className="flex flex-wrap items-center gap-2">
               <span className="mr-auto text-[13px]" role="status">{t('{count} selected', { count: selected.length })}</span>
@@ -167,7 +174,7 @@ export function TaskSelection({ visibleTasks, allTasks, subtaskCandidates = allT
                 <>
                   <button type="button" className={buttonClass} onClick={() => setPending(null)}>{t('Back')}</button>
                   <button type="button" className={buttonClass} disabled={blocked} onClick={() => void apply()}>
-                    {pending === 'delete' ? t('Confirm deletion') : t('Confirm move')}
+                    {pending === 'remind' ? t('Apply reminders') : pending === 'delete' ? t('Confirm deletion') : t('Confirm move')}
                   </button>
                 </>
               ) : (
@@ -181,13 +188,17 @@ export function TaskSelection({ visibleTasks, allTasks, subtaskCandidates = allT
                       </option>
                     ))}
                   </select>
+                  <button type="button" className={buttonClass} disabled={!openSelection}
+                    onClick={() => { setRules([]); setPending('remind'); }}>{t('Add reminders')}</button>
                   <button type="button" className={buttonClass} disabled={!selected.length}
                     onClick={() => setPending('delete')}>{t('Delete')}</button>
                   <button type="button" className={buttonClass} onClick={close}>{t('Cancel')}</button>
                 </>
               )}
             </div>
-            {pending && (
+            {pending === 'remind' && <ReminderRulesEditor expanded rules={rules} onChange={setRules}
+              hasDue={selected.every(task => !!task.dueDate)} hasPlan={selected.every(task => !!task.plannedDate)} />}
+            {pending && pending !== 'remind' && (
               <p className="text-[12px]" role="status">
                 {pending === 'delete' ? t('Delete {count}?', { count }) : t('Move {count} to {status}?', { count, status: selectStatusLabel(pending) })}{' '}
                 {pending === 'delete' && selected.some(t => t.recurrence && !isTerminalStatus(t.status ?? 'inbox'))

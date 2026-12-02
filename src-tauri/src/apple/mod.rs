@@ -3,6 +3,7 @@ mod alarm;
 mod calendar;
 #[cfg(test)]
 mod calendar_tests;
+mod cli_sync;
 mod dates;
 mod notifications;
 use notifications::plan as notification_plan;
@@ -144,6 +145,17 @@ fn notification_scope(root: &std::path::Path) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+// Board queries use the scheduler's effective next slot, including observed and snoozed signals.
+pub(crate) fn next_reminder_tasks(db: &Connection, now: i64) -> Result<Vec<String>> {
+    let plan = notification_plan(db, now)?;
+    Ok(plan["next"]
+        .as_object()
+        .context("Missing next reminders")?
+        .keys()
+        .cloned()
+        .collect())
 }
 
 fn read_deliveries(profile: &crate::Profile, scope: &str, epoch: &str) -> Result<Value> {
@@ -302,6 +314,11 @@ fn task_sync_status(db: &Connection, service: &str, id: &str) -> Result<Value> {
 fn handle(app: &AppHandle, channel: &str, args: &[Value]) -> Result<Value> {
     let profile = app.state::<crate::Profile>();
     let arg = args.first().unwrap_or(&Value::Null);
+    if matches!(channel, "cli:sync-on" | "cli:sync-off" | "cli:sync-sources") {
+        return cli_sync::configure(channel, arg, |operation, params| {
+            handle(app, operation, params)
+        });
+    }
     if channel == "cli:sync-status" {
         let selected = arg
             .get("service")
@@ -339,12 +356,24 @@ fn handle(app: &AppHandle, channel: &str, args: &[Value]) -> Result<Value> {
             return Ok(Value::Null);
         }
         let result = calendar::handle(&profile.db, channel, args, &native)?;
-        if channel == "calendar:toggle" && arg == true {
+        if (channel == "calendar:toggle" && arg == true) || channel == "calendar:resume" {
             calendar_cycle(app, calendar::Mode::Automatic)?;
         }
         return Ok(result);
     }
     match channel {
+        "notifications:coverage" => {
+            let scope = notification_scope(&profile.root.canonicalize()?);
+            // Inspect the current queue without scheduling or requesting permission.
+            let system = native(
+                "notifications-diagnostics",
+                json!({"scope":scope, "epoch":profile.id.to_string()}),
+            )
+            .unwrap_or_else(|_| json!({"permission":"unknown"}));
+            let db = lock_db(&profile.db)?;
+            let plan = notification_plan(&db, chrono::Utc::now().timestamp())?;
+            return notifications::report(&db, &plan["next"], &system);
+        }
         "notifications:diagnostics" => {
             let scope = notification_scope(&profile.root.canonicalize()?);
             // Reconcile and read back the real system queue; a plan alone cannot confirm registration.
@@ -352,11 +381,13 @@ fn handle(app: &AppHandle, channel: &str, args: &[Value]) -> Result<Value> {
             let delivered = native(
                 "notifications-delivered",
                 json!({"scope":scope, "epoch":profile.id.to_string()}),
-            )?;
+            )
+            .unwrap_or(Value::Null);
             let mut snapshot = native(
                 "notifications-diagnostics",
                 json!({"scope":scope,"epoch":profile.id.to_string()}),
-            )?;
+            )
+            .unwrap_or_else(|_| json!({"permission":"unknown","pending":[]}));
             let db = lock_db(&profile.db)?;
             let now = chrono::Utc::now().timestamp();
             let plan = notification_plan(&db, now)?;
@@ -366,6 +397,7 @@ fn handle(app: &AppHandle, channel: &str, args: &[Value]) -> Result<Value> {
                 .flatten()
                 .filter(|row| row["epoch"] == profile.id.to_string())
                 .collect::<Vec<_>>());
+            snapshot["coverage"] = notifications::report(&db, &plan["next"], &snapshot)?;
             snapshot["planned"] = plan["rows"].clone();
             snapshot["next"] = plan["next"].clone();
             snapshot["enabled"] = json!(setting(&db, "notifications.enabled", "true")? != "false");
@@ -421,9 +453,12 @@ fn handle(app: &AppHandle, channel: &str, args: &[Value]) -> Result<Value> {
         "reminders:list-sources" => return native("reminder-sources", json!({})),
         "reminders:request-access" => return native("request", json!({})),
         "reminders:get-status" => return status(app),
-        "reminders:toggle" => {
-            let on = arg.as_bool().context("Expected sync switch")?;
-            if on {
+        "reminders:toggle" | "reminders:resume" => {
+            let resume = channel == "reminders:resume";
+            let on = resume || arg.as_bool().context("Expected sync switch")?;
+            if resume {
+                sync::select_list(&profile.db, sync::ListAction::Resume, &native)?;
+            } else if on {
                 let source = args
                     .get(1)
                     .filter(|v| !v.is_null())
@@ -736,13 +771,22 @@ pub async fn suspend(_: &AppHandle) -> Result<(), String> {
 }
 
 pub async fn dispatch(_: &AppHandle, channel: &str, args: &[Value]) -> Result<Value, String> {
-    if args.first().and_then(Value::as_bool) == Some(false) {
-        if channel == "reminders:toggle" {
+    // Interrupt only the disabled service, including when a CLI request is queued behind a sync.
+    let disabling = if channel == "cli:sync-off" {
+        args.first().and_then(|v| v["service"].as_str())
+    } else if args.first().and_then(Value::as_bool) == Some(false) {
+        channel.strip_suffix(":toggle")
+    } else {
+        None
+    };
+    match disabling {
+        Some("reminders") => {
             GENERATION.fetch_add(1, Ordering::AcqRel);
         }
-        if channel == "calendar:toggle" {
+        Some("calendar") => {
             CALENDAR_GENERATION.fetch_add(1, Ordering::AcqRel);
         }
+        _ => {}
     }
     let (tx, rx) = oneshot::channel();
     EVENTS

@@ -4,7 +4,8 @@ import { PREDEFINED_STATUSES, isTerminalStatus, type Task } from '../../../types
 import { useToastStore } from '../../stores/toastStore';
 import { deadlineValue } from '../tasks/dueDate';
 
-export type ListFilters = { status: string; priority: string; sort: Sort; unscheduled?: boolean };
+export type InboxScope = 'inbox' | 'unscheduled' | 'withoutNextReminder' | 'coverage';
+export type ListFilters = { status: string; priority: string; sort: Sort; inboxScope?: InboxScope; started?: boolean };
 export const DEFAULT_FILTERS: ListFilters = { status: '', priority: '', sort: 'default' };
 
 type Sort = 'default' | 'due' | 'plan' | 'created' | 'priority';
@@ -24,7 +25,9 @@ export function useListFilters(scope: Scope) {
         priority: Object.hasOwn(priorityOrder, saved.priority) ? saved.priority : '',
         status: PREDEFINED_STATUSES.some(item => item.id === saved.status) ? saved.status : '',
         sort: ['default', 'due', 'plan', 'created', 'priority'].includes(saved.sort) ? saved.sort : 'default',
-        unscheduled: scope === 'inbox' && saved.unscheduled === true,
+        inboxScope: scope === 'inbox' && ['unscheduled', 'withoutNextReminder', 'coverage'].includes(saved.inboxScope)
+          ? saved.inboxScope : scope === 'inbox' && saved.unscheduled === true ? 'unscheduled' : undefined,
+        started: scope === 'today' && saved.started === true,
       };
     } catch { return DEFAULT_FILTERS; }
   });
@@ -39,9 +42,9 @@ export function useListFilters(scope: Scope) {
   return [value, save] as const;
 }
 
-export function filterTasks(tasks: Task[], { status, priority, sort, unscheduled }: ListFilters): Task[] {
+export function filterTasks(tasks: Task[], { status, priority, sort, inboxScope }: ListFilters): Task[] {
   const filtered = tasks.filter(task => (!status || (task.status ?? 'inbox') === status)
-    && (!unscheduled || (!task.dueDate && !task.plannedDate && !isTerminalStatus(task.status ?? 'inbox')))
+    && (inboxScope !== 'unscheduled' || (!task.dueDate && !task.plannedDate && !isTerminalStatus(task.status ?? 'inbox')))
     && (!priority || (task.priority ?? 'none') === priority));
   if (sort === 'default') { return filtered; }
   const key = (task: Task): number => {
@@ -64,13 +67,15 @@ export function TaskListFilters({ scope, filters, onChange }: Props) {
   return (
     <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       {scope === 'inbox' && <select aria-label={t('Task scope')} className="rounded border border-border bg-background px-1 py-0.5"
-        value={filters.unscheduled ? 'unscheduled' : 'inbox'}
-        onChange={event => onChange({ ...filters, status: '', unscheduled: event.target.value === 'unscheduled' })}>
+        value={filters.inboxScope ?? 'inbox'}
+        onChange={event => onChange({ ...filters, status: '', inboxScope: event.target.value as InboxScope })}>
         <option value="inbox">{t('Inbox')}</option><option value="unscheduled">{t('All unscheduled')}</option>
+        <option value="withoutNextReminder">{t('Without a next reminder')}</option>
+        <option value="coverage">{t('Reminders after Quit')}</option>
       </select>}
-      {(scope !== 'inbox' || filters.unscheduled) && <select aria-label={t('Filter by status')} value={status} onChange={event => onChange({ ...filters, status: event.target.value })} className="rounded border border-border bg-background px-1 py-0.5">
+      {(scope !== 'inbox' || (filters.inboxScope && filters.inboxScope !== 'inbox')) && <select aria-label={t('Filter by status')} value={status} onChange={event => onChange({ ...filters, status: event.target.value })} className="rounded border border-border bg-background px-1 py-0.5">
         <option value="">{t('All statuses')}</option>
-        {PREDEFINED_STATUSES.filter(item => scope === 'today' || !item.terminal).map(item => <option key={item.id} value={item.id}>{t(item.label)}</option>)}
+        {PREDEFINED_STATUSES.filter(item => (scope === 'today' && !filters.started) || !item.terminal).map(item => <option key={item.id} value={item.id}>{t(item.label)}</option>)}
       </select>}
       <select aria-label={t('Filter by priority')} value={priority} onChange={event => onChange({ ...filters, priority: event.target.value })} className="rounded border border-border bg-background px-1 py-0.5">
         <option value="">{t('All priorities')}</option>
@@ -81,7 +86,12 @@ export function TaskListFilters({ scope, filters, onChange }: Props) {
         <option value="due">{t('Due date')}</option><option value="plan">{t('Planned date')}</option>
         <option value="priority">{t('Highest priority')}</option><option value="created">{t('Newest first')}</option>
       </select>
-      {(status || priority || filters.unscheduled || sort !== 'default') &&
+      {scope === 'today' && <label className="flex items-center gap-1">
+        <input type="checkbox" checked={!!filters.started} onChange={event => onChange({
+          ...filters, started: event.target.checked, status: PREDEFINED_STATUSES.some(item => item.id === status && item.terminal) ? '' : status,
+        })} />{t('Already started')}
+      </label>}
+      {(status || priority || (filters.inboxScope && filters.inboxScope !== 'inbox') || filters.started || sort !== 'default') &&
         <button type="button" className="rounded px-1 hover:text-foreground" onClick={() => onChange(DEFAULT_FILTERS)}>{t('Reset filters')}</button>}
     </div>
   );

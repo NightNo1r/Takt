@@ -28,6 +28,8 @@ fn allowed(channel: &str) -> bool {
         channel,
         "task:create"
             | "task:update"
+            | "task:add-reminder-rule"
+            | "task:remove-reminder-rule"
             | "task:bulk-change"
             | "task:list"
             | "task:get"
@@ -47,6 +49,14 @@ fn allowed(channel: &str) -> bool {
             | "cli:capture-list"
             | "cli:capture-apply"
             | "cli:capture-link"
+            | "review:submit"
+            | "review:apply"
+            | "review:dismiss"
+            | "review:get"
+            | "review:list"
+            | "review:snapshot"
+            | "review:schedule"
+            | "review:run"
             | "cli:anchor"
             | "cli:batch"
             | "cli:batch-preview"
@@ -55,6 +65,11 @@ fn allowed(channel: &str) -> bool {
             | "cli:profile"
             | "cli:doctor"
             | "cli:sync-status"
+            | "cli:sync-on"
+            | "cli:sync-off"
+            | "cli:sync-sources"
+            | "cli:board-schedule"
+            | "cli:set-board-schedule"
             | "reminders:force-sync"
             | "calendar:sync"
             | "cli:attachment-add"
@@ -70,6 +85,7 @@ fn allowed(channel: &str) -> bool {
             | "notes:restore"
             | "notifications:history"
             | "notifications:occurrences"
+            | "notifications:coverage"
             | "notifications:snooze"
             | "backup:cli-list"
             | "backup:create"
@@ -111,7 +127,10 @@ async fn read_request(stream: &mut UnixStream) -> Result<Request> {
             crate::is_task_write(&request.channel)
                 || matches!(
                     request.channel.as_str(),
-                    "cli:batch"
+                    "review:submit"
+                        | "review:apply"
+                        | "review:dismiss"
+                        | "cli:batch"
                         | "cli:capture-save"
                         | "cli:capture-apply"
                         | "cli:capture-link"
@@ -142,9 +161,14 @@ async fn dispatch(app: &AppHandle, request: Request) -> Result<Value> {
         !profile.restoring.load(std::sync::atomic::Ordering::Acquire),
         "Profile restoration in progress"
     );
+    if channel.starts_with("review:") {
+        return crate::chat::review(app, channel, args, request.request_id.as_deref()).await;
+    }
     if matches!(channel, "cli:profile" | "cli:doctor") {
         let mut info = json!({"version":env!("CARGO_PKG_VERSION"),"profileId":profile.id,"root":profile.root,"generation":profile.dir});
         if channel == "cli:doctor" {
+            info["shortcuts"] = crate::desktop::shortcut_status(app)
+                .unwrap_or_else(|error| json!({"error":error.to_string()}));
             // Keep each subsystem's diagnosis even when another service is unavailable.
             for (name, operation) in [
                 ("notifications", "notifications:diagnostics"),
@@ -161,7 +185,12 @@ async fn dispatch(app: &AppHandle, request: Request) -> Result<Value> {
     if channel.starts_with("notifications:")
         || matches!(
             channel,
-            "cli:sync-status" | "calendar:sync" | "reminders:force-sync"
+            "cli:sync-status"
+                | "cli:sync-on"
+                | "cli:sync-off"
+                | "cli:sync-sources"
+                | "calendar:sync"
+                | "reminders:force-sync"
         )
     {
         return crate::apple::dispatch(app, channel, args)
@@ -181,6 +210,9 @@ async fn dispatch(app: &AppHandle, request: Request) -> Result<Value> {
         args,
         request.request_id.as_deref(),
     )?;
+    if channel == "cli:set-board-schedule" {
+        crate::apple::tasks_changed(app);
+    }
     if crate::is_task_write(channel)
         || matches!(
             channel,

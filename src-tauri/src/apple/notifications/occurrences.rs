@@ -85,6 +85,15 @@ fn rule_times(
     // Stop reading calendar dates once even a new wall-clock match could not enter this page.
     let mut lo = from.max(rule.calendar_from);
     let mut hi = end;
+    let span = if rule
+        .calendar
+        .iter()
+        .any(|spec| matches!(spec, crate::domain::ReminderSpec::Interval { .. }))
+    {
+        86_400
+    } else {
+        CALENDAR_WINDOW
+    };
     while !rule.calendar.is_empty() && lo <= hi {
         if upcoming {
             if let Some(&cutoff) = times.iter().nth(size - 1) {
@@ -93,7 +102,7 @@ fn rule_times(
             if lo > hi {
                 break;
             }
-            let stop = hi.min(lo + CALENDAR_WINDOW);
+            let stop = hi.min(lo + span);
             times.extend(rule.calendar_slots(lo, stop));
             lo = stop + 1;
         } else {
@@ -103,7 +112,7 @@ fn rule_times(
             if lo > hi {
                 break;
             }
-            let start = lo.max(hi - CALENDAR_WINDOW);
+            let start = lo.max(hi - span);
             times.extend(rule.calendar_slots(start, hi));
             hi = start - 1;
         }

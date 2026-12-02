@@ -64,8 +64,7 @@ type TokenDerivedMetadata = {
   status?: string;
 };
 
-function deriveTokenMetadata(text: string, anchor: string | null): TokenDerivedMetadata {
-  const { tokens } = extractTokens(text, anchor ? new Date(anchor) : undefined);
+function deriveTokenMetadata(tokens: ReturnType<typeof extractTokens>['tokens']): TokenDerivedMetadata {
   const derived: TokenDerivedMetadata = {
     today: false,
     tags: [],
@@ -131,10 +130,9 @@ export function QuickAddApp() {
   const priorityRef = useRef<HTMLButtonElement>(null);
   const todayRef = useRef<HTMLButtonElement>(null);
 
-  const tokenMetadata = useMemo(
-    () => deriveTokenMetadata(title, anchor.current),
-    [title],
-  );
+  const parsed = useMemo(() => extractTokens(title, anchor.current ? new Date(anchor.current) : undefined), [title]);
+  const choice = parsed.choices?.[0];
+  const tokenMetadata = useMemo(() => deriveTokenMetadata(parsed.tokens), [parsed]);
 
   const effectiveMetadata = useMemo<MetadataState>(
     () => ({
@@ -209,8 +207,8 @@ export function QuickAddApp() {
     let height = COLLAPSED_HEIGHT;
     if (expanded) height = EXPANDED_HEIGHT;
     if (suggestions.length > 0) height += suggestions.length * 30 + 10;
-    window.quickAdd.resize(height + (captureError ? 36 : 0));
-  }, [expanded, suggestions.length, captureMode, captureError, openCount]);
+    window.quickAdd.resize(height + (captureError ? 36 : 0) + (choice ? 44 : 0));
+  }, [expanded, suggestions.length, captureMode, captureError, openCount, choice]);
 
   // Handle text changes — detect tokens for popover and preview metadata
   const handleInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
@@ -280,7 +278,8 @@ export function QuickAddApp() {
   }, [title]);
 
   const handleSubmit = useCallback(async () => {
-    const { cleanTitle } = extractTokens(title, anchor.current ? new Date(anchor.current) : undefined);
+    if (choice) { return; }
+    const { cleanTitle } = parsed;
     const trimmed = cleanTitle.trim();
     if (/(?:^|\s)\/(?:start|every|due)(?=\s|$)/i.test(cleanTitle)) {
       setCaptureError(t('Check the date or interval. Use /start tomorrow 09:00 or /every 2h.'));
@@ -314,7 +313,7 @@ export function QuickAddApp() {
       setSubmitting(false);
       setTimeout(() => setError(false), 600);
     }
-  }, [title, effectiveMetadata, tokenMetadata, submitting, reset]);
+  }, [choice, parsed, effectiveMetadata, tokenMetadata, submitting, reset, t]);
 
   const cyclePriority = useCallback(() => {
     setMetadata((prev) => {
@@ -504,6 +503,13 @@ export function QuickAddApp() {
           </button>
         </div>
 
+        {choice && <div role="group" aria-label={t('Choose a date')} className="flex items-center gap-2 overflow-x-auto px-3 py-1 text-xs">
+          <span>{t('Choose a date')}</span>
+          {choice.options.map((option, i) => <button key={i} className="rounded border px-2 py-1" onClick={() => {
+            setTitle(title.slice(0, choice.start) + option + title.slice(choice.end));
+            inputRef.current?.focus();
+          }}>{option}</button>)}
+        </div>}
         {captureError && <p role="alert" className="px-3 py-1 text-xs text-destructive">{formatCaptureError(captureError)}</p>}
         {/* Token popover */}
         <TokenPopover

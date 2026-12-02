@@ -12,7 +12,7 @@ it('requires an explicit account and switches the two services independently', a
     sourceTitle: null, sourceId: null, syncFilter: 'due_date_only', importEnabled: true,
   };
   const api = {
-    settings: { get: vi.fn().mockResolvedValue(null) },
+    settings: { get: vi.fn(async (key: string) => key === 'notifications.daily_times' ? '["09:00","14:00"]' : null), set: vi.fn() },
     notifications: {
       probePermission: vi.fn().mockResolvedValue({status: 'denied'}),
       occurrences: vi.fn().mockResolvedValue({ items: [{
@@ -50,6 +50,15 @@ it('requires an explicit account and switches the two services independently', a
   };
   try {
     await act(() => root.render(settings));
+    const notifications = section('Notifications');
+    const days = [...notifications.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
+    expect(days).toHaveLength(7);
+    expect(days.every(day => day.checked)).toBe(true);
+    await act(() => days[0].click());
+    expect(api.settings.set).toHaveBeenLastCalledWith('notifications.board_weekdays', '[2,3,4,5,6,7]');
+    await act(() => notifications.querySelector<HTMLButtonElement>('[aria-label="Remove 14:00"]')!.click());
+    expect(api.settings.set).toHaveBeenLastCalledWith('notifications.daily_times', '["09:00"]');
+    expect(days[0].checked).toBe(false);
     const activity = section('Task reminders');
     await click(activity, 'History');
     expect(activity.querySelector('li')?.textContent).toContain('Delivery unconfirmed');

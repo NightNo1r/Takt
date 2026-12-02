@@ -300,6 +300,7 @@ export const SettingsShortcuts = ({ setError }: SettingsShortcutsProps) => {
   const aiEnabled = useAppStore(selectAiEnabled);
   const [resolvedShortcuts, setResolvedShortcuts] = useState<Record<string, string>>({});
   const [registrationStatus, setRegistrationStatus] = useState<Record<string, boolean>>({});
+  const [inputMonitoring, setInputMonitoring] = useState(false);
   const [isLoadingShortcuts, setIsLoadingShortcuts] = useState(false);
 
   const shortcutHintSections = useMemo(() => {
@@ -339,6 +340,7 @@ export const SettingsShortcuts = ({ setError }: SettingsShortcutsProps) => {
       setResolvedShortcuts(resolved);
       const status = await getUntask().shortcuts.getRegistrationStatus();
       setRegistrationStatus(status.status);
+      setInputMonitoring(status.inputMonitoring === true);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : t('Failed to load shortcuts.'));
     } finally {
@@ -348,7 +350,11 @@ export const SettingsShortcuts = ({ setError }: SettingsShortcutsProps) => {
 
   useEffect(() => {
     void loadShortcuts();
-  }, [loadShortcuts]);
+    const refresh = () => { void getUntask().shortcuts.getRegistrationStatus()
+      .then(result => { setRegistrationStatus(result.status); setInputMonitoring(result.inputMonitoring === true); }).catch(error => setError(String(error))); };
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [loadShortcuts, setError]);
 
   const handleSaveShortcut = useCallback(
     async (key: string, accelerator: string) => {
@@ -359,6 +365,7 @@ export const SettingsShortcuts = ({ setError }: SettingsShortcutsProps) => {
         setResolvedShortcuts((prev) => ({ ...prev, [key]: accelerator }));
         const status = await getUntask().shortcuts.getRegistrationStatus();
         setRegistrationStatus(status.status);
+      setInputMonitoring(status.inputMonitoring === true);
       } catch (saveError) {
         setError(saveError instanceof Error ? saveError.message : t('Failed to save shortcut.'));
       }
@@ -396,7 +403,11 @@ export const SettingsShortcuts = ({ setError }: SettingsShortcutsProps) => {
                 />
                 {!isRegistered && (
                   <span className="text-[11px] text-destructive">
-                    {t(activeValue === DOUBLE_COMMAND ? 'Double Command is available inside Takt. Record another shortcut for use in other apps.' : 'Shortcut may conflict with system or another app')}
+                    {t(activeValue === DOUBLE_COMMAND && !inputMonitoring ? 'Allow Takt in Input Monitoring to use Double Command in other apps.' : 'Shortcut may conflict with system or another app')}
+                    {activeValue === DOUBLE_COMMAND && <button className="block underline"
+                      onClick={() => inputMonitoring ? void handleSaveShortcut(entry.key, activeValue) : void getUntask().shortcuts.requestCommandAccess().catch(error => setError(String(error)))}>
+                      {t(inputMonitoring ? 'Retry' : 'Open Input Monitoring')}
+                    </button>}
                   </span>
                 )}
               </div>

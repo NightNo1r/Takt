@@ -123,9 +123,14 @@ export const PrioritySegment = ({
 function reminderActions(task: Task, onUpdate: UpdateTaskAction) {
   return {
     reminderIntervalMinutes: task.reminderIntervalMinutes,
+    reminderIntervalWindow: task.reminderIntervalWindow,
+    reminderPausedUntil: task.reminderPausedUntil,
+    onPauseChange: async (reminderPausedUntil: string | null) => {
+      if (!await onUpdate({ id: task.id, reminderPausedUntil })) { throw new Error(t('Could not update reminders.')); }
+    },
     reminderRules: task.reminderRules,
-    onIntervalChange: async (reminderIntervalMinutes: number | null) => {
-      if (!await onUpdate({ id: task.id, reminderIntervalMinutes })) {
+    onIntervalChange: async (reminderIntervalMinutes: number | null, reminderIntervalWindow: Task['reminderIntervalWindow']) => {
+      if (!await onUpdate({ id: task.id, reminderIntervalMinutes, reminderIntervalWindow })) {
         throw new Error(t('Could not save reminder interval.'));
       }
     },

@@ -107,6 +107,25 @@ pub(super) fn select(
         .map(|v| v.as_bool().ok_or_else(|| anyhow!("Expected today flag.")))
         .transpose()?;
     let open = "coalesce(status,'inbox') NOT IN ('done','cancelled')";
+    for key in ["started", "withoutNextReminder"] {
+        let Some(flag) = arg.get(key) else { continue };
+        if !flag
+            .as_bool()
+            .ok_or_else(|| anyhow!("Expected {key} flag."))?
+        {
+            continue;
+        }
+        predicates.push(open);
+        if key == "started" {
+            predicates.push("takt_millis(planned_date)<=?");
+            values.push(clock.timestamp_millis().into());
+        } else {
+            // Exclude tasks with a computed future slot before applying sort, offset and limit.
+            let ids = crate::apple::next_reminder_tasks(db, clock.timestamp())?;
+            predicates.push("id NOT IN (SELECT value FROM json_each(?))");
+            values.push(serde_json::to_string(&ids)?.into());
+        }
+    }
     if let Some(flag) = arg.get("unscheduled") {
         if flag
             .as_bool()
@@ -115,14 +134,16 @@ pub(super) fn select(
             predicates.extend([open, "planned_date IS NULL AND due_date IS NULL"]);
         }
     }
-    if view == "today" || today.is_some() {
+    // The Started board scope spans days. An explicit Today flag still narrows the result.
+    let today_scope = view == "today" && arg["started"] != true;
+    if today_scope || today.is_some() {
         // A bookmark on a finished task lasts through its completion day.
         predicates.push("(CASE WHEN coalesce(status,'inbox') IN ('done','cancelled') THEN
             coalesce(today,0)=1 AND coalesce(takt_day(coalesce(completed_at,cancelled_at)),?)=?
             ELSE coalesce(today,0)=1 OR coalesce(takt_day(due_date),'')=? OR coalesce(takt_day(planned_date),'')=? END)=?");
         values.extend((0..4).map(|_| day.clone().into()));
         values.push((today.unwrap_or(true) as i64).into());
-        if view == "today" && today == Some(false) {
+        if today_scope && today == Some(false) {
             predicates.push("0");
         }
     }
@@ -141,7 +162,9 @@ pub(super) fn select(
         _ => "\"order\",rowid",
     };
     match view {
-        "inbox" => predicates.push("status='inbox' AND parent_id IS NULL"),
+        "inbox" if arg["withoutNextReminder"] != true => {
+            predicates.push("status='inbox' AND parent_id IS NULL")
+        }
         "upcoming" => {
             predicates.push(open);
             predicates.push("(takt_day(due_date)>? OR takt_day(planned_date)>?)");

@@ -42,3 +42,25 @@ it('restores manual entry after Escape and restart and transfers its original ti
     expect(Date.parse(saved.anchor)).toBe(start);
   } finally { await act(() => root.unmount()); localStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); }
 });
+
+it('requires choosing an ambiguous date and saves the rest of the title', async () => {
+  localStorage.clear();
+  localStorage.setItem('takt.quick-add.manual', JSON.stringify({
+    title: 'Отчёт /due в четверг или в пятницу для клиента', anchor: '2026-12-02T10:00:00+03:00',
+  }));
+  const api = { onPayload: () => () => {}, resize: vi.fn(), hide: vi.fn(),
+    createTask: vi.fn(async () => ({id:'new'})), navigateToTask: vi.fn() };
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('quickAdd', api);
+  const el = document.createElement('div');
+  const root = createRoot(el);
+  try {
+    await act(() => root.render(<QuickAddApp />));
+    const enter = () => { el.querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', { key:'Enter', bubbles:true })); };
+    await act(enter);
+    expect(api.createTask).not.toHaveBeenCalled();
+    await act(() => el.querySelectorAll<HTMLButtonElement>('[role="group"] button')[1].click());
+    await act(enter);
+    expect(api.createTask).toHaveBeenCalledWith(expect.objectContaining({title:'Отчёт для клиента',dueDate:'2026-12-04'}));
+  } finally { await act(() => root.unmount()); localStorage.clear(); vi.unstubAllGlobals(); }
+});

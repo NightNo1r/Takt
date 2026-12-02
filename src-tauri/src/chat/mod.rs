@@ -1,5 +1,6 @@
 //! Local chat history, provider streams and approval-scoped assistant tools.
 mod actions;
+mod board_review;
 mod bonsai;
 mod capture;
 mod chips;
@@ -201,6 +202,21 @@ pub(crate) fn stop_local_model(app: &AppHandle) {
 fn emit(app: &AppHandle, id: &str, mut event: Value) {
     event["requestId"] = id.into();
     let _ = app.emit_to("main", "chat:stream-event", event);
+}
+
+pub(crate) fn start_board_review(app: &AppHandle) {
+    board_review::start(app);
+}
+
+pub(crate) async fn review(
+    app: &AppHandle,
+    channel: &str,
+    args: &[Value],
+    key: Option<&str>,
+) -> anyhow::Result<Value> {
+    board_review::route(app, channel, args.first().unwrap_or(&Value::Null), key)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
 pub(crate) async fn dispatch(

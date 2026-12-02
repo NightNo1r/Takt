@@ -275,3 +275,19 @@ it('preserves both clocks and an independent reminder interval in one quick add'
     { type: 'interval', value: '120' },
   ]));
 });
+
+it('keeps task prose after the matched date, including mixed languages', () => {
+  for (const phrase of ['завтра', 'tomorrow']) {
+    const text = 'Позвонить /due ' + phrase + ' по поводу договора';
+    expect(extractTokens(text).cleanTitle).toBe('Позвонить по поводу договора');
+    expect(highlightRanges(text).map(span => text.slice(span.start, span.end))).toEqual(['/due ' + phrase]);
+  }
+});
+
+it('requires a choice between adjacent date alternatives', () => {
+  const text = 'Отчёт /due в четверг или в пятницу для клиента';
+  const parsed = extractTokens(text, new Date(2026, 11, 2, 14));
+  expect(parsed.tokens).toEqual([]);
+  expect(parsed.choices![0].options).toEqual(['в четверг', 'в пятницу']);
+  expect(text.slice(parsed.choices![0].end)).toBe(' для клиента');
+});

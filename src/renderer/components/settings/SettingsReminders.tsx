@@ -35,6 +35,9 @@ const NOTIFICATIONS_ENABLED_KEY = 'notifications.enabled';
 const NOTIFICATIONS_DEFAULT_OFFSET_KEY = 'notifications.default_offset';
 const NOTIFICATIONS_SOUND_KEY = 'notifications.sound';
 const DAILY_TIMES_KEY = 'notifications.daily_times';
+const BOARD_WEEKDAYS_KEY = 'notifications.board_weekdays';
+const WEEKDAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const ALL_WEEKDAYS = WEEKDAY_NAMES.map((_, index) => index + 1);
 
 const OFFSET_LABELS: Record<ReminderOffset, string> = {
   at_due: 'At due time',
@@ -48,6 +51,8 @@ export const SettingsReminders = ({ setError, setNotice }: SettingsRemindersProp
   const [notifEnabled, setNotifEnabled] = useState(true);
   const [notifDefaultOffset, setNotifDefaultOffset] = useState<ReminderOffset>('at_due');
   const [notifSound, setNotifSound] = useState(true);
+  const [boardDays, setBoardDays] = useState<number[]>(ALL_WEEKDAYS);
+  const [savingDays, setSavingDays] = useState(false);
   const [dailyTimes, setDailyTimes] = useState<string[]>([]);
   const [notifPermission, setNotifPermission] = useState<'granted' | 'denied' | 'unknown'>('unknown');
   const [notifLoading, setNotifLoading] = useState(true);
@@ -57,11 +62,12 @@ export const SettingsReminders = ({ setError, setNotice }: SettingsRemindersProp
     const load = async () => {
       try {
         const api = getUntask();
-        const [enabledVal, offsetVal, soundVal, timesVal] = await Promise.all([
+        const [enabledVal, offsetVal, soundVal, timesVal, daysVal] = await Promise.all([
           api.settings.get(NOTIFICATIONS_ENABLED_KEY),
           api.settings.get(NOTIFICATIONS_DEFAULT_OFFSET_KEY),
           api.settings.get(NOTIFICATIONS_SOUND_KEY),
           api.settings.get(DAILY_TIMES_KEY),
+          api.settings.get(BOARD_WEEKDAYS_KEY),
         ]);
         setNotifEnabled(enabledVal !== 'false');
         if (offsetVal && offsetVal in OFFSET_LABELS) {
@@ -69,6 +75,7 @@ export const SettingsReminders = ({ setError, setNotice }: SettingsRemindersProp
         }
         setNotifSound(soundVal !== 'false');
         setDailyTimes(JSON.parse(timesVal ?? '[]'));
+        if (daysVal) { setBoardDays(JSON.parse(daysVal)); }
 
         // Probe permission
         const result = await api.notifications.probePermission();
@@ -81,6 +88,19 @@ export const SettingsReminders = ({ setError, setNotice }: SettingsRemindersProp
     };
     void load();
   }, []);
+
+  async function toggleBoardDay(day: number) {
+    // Update only weekdays so a change to the review times stays independent.
+    const days = boardDays.includes(day) ? boardDays.filter(item => item !== day) : [...boardDays, day].sort();
+    setSavingDays(true);
+    setError(null);
+    try {
+      await getUntask().settings.set(BOARD_WEEKDAYS_KEY, JSON.stringify(days));
+      setBoardDays(days);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : t('Could not update reminders.'));
+    } finally { setSavingDays(false); }
+  }
 
   const handleNotifToggle = useCallback(async (value: 'on' | 'off') => {
     const next = value === 'on';
@@ -307,8 +327,17 @@ export const SettingsReminders = ({ setError, setNotice }: SettingsRemindersProp
         {notifEnabled && (
           <>
             {!notifLoading && (
-              <div className="px-2 py-2">
-                <ReminderTimes label={t('Daily reminders to review tasks')} times={dailyTimes} onChange={async times => {
+              <div className="space-y-2 px-2 py-2">
+                <fieldset disabled={savingDays} className="space-y-1">
+                  <legend className="text-xs">{t('Board check-in days')}</legend>
+                  <div className="flex flex-wrap gap-2">
+                    {WEEKDAY_NAMES.map((name, i) => <label key={name} className="flex items-center gap-1 text-xs">
+                      <input type="checkbox" checked={boardDays.includes(i + 1)}
+                        onChange={() => void toggleBoardDay(i + 1)} />{t(name)}
+                    </label>)}
+                  </div>
+                </fieldset>
+                <ReminderTimes label={t('Board check-in times')} times={dailyTimes} onChange={async times => {
                   await getUntask().settings.set(DAILY_TIMES_KEY, JSON.stringify(times));
                   setDailyTimes(times);
                 }} />

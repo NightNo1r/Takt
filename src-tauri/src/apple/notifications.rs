@@ -1,10 +1,12 @@
 //! Task reminder slots are absolute instants. A persisted rule generation bounds their lifetime.
 mod occurrences;
+mod coverage;
+pub(super) use coverage::report;
 
 use super::{dates, setting};
-use crate::domain::ReminderSpec;
+use crate::domain::{IntervalWindow, ReminderSpec};
 use anyhow::{anyhow, Context, Result};
-use chrono::{DateTime, Datelike, Days, Local};
+use chrono::{DateTime, Datelike, Days, Local, NaiveTime, Timelike};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,9 +22,43 @@ struct Rule {
     stopped: Option<i64>,
     fixed: BTreeMap<i64, &'static str>,
     calendar_from: i64,
+    window_from: i64,
     calendar: Vec<ReminderSpec>,
     intervals: Vec<(i64, i64)>,
     observed: BTreeSet<i64>,
+}
+
+// A window restarts from its opening time on each selected local date.
+fn add_window_slots(
+    slots: &mut BTreeSet<i64>,
+    day: chrono::NaiveDate,
+    window: &IntervalWindow,
+    minutes: u32,
+    from: i64,
+    end: i64,
+) {
+    if from > end
+        || !window
+            .weekdays
+            .contains(&(day.weekday().number_from_monday() as u8))
+    {
+        return;
+    }
+    let minute = |clock: &str| {
+        NaiveTime::parse_from_str(clock, "%H:%M").map(|t| t.num_seconds_from_midnight() / 60)
+    };
+    let (Ok(start), Ok(stop)) = (minute(&window.start), minute(&window.end)) else {
+        return;
+    };
+    for m in (start..=stop).step_by(minutes as usize) {
+        let wall = day.and_hms_opt(m / 60, m % 60, 0).unwrap();
+        // Nonexistent clocks are skipped. A repeated clock contributes its first instant only.
+        if let Some(at) = dates::wall(wall).filter(|at| at.naive_local() == wall) {
+            if (from..=end).contains(&at.timestamp()) {
+                slots.insert(at.timestamp());
+            }
+        }
+    }
 }
 
 impl Rule {
@@ -60,10 +96,21 @@ impl Rule {
         let times = crate::domain::reminder_times(&times)?;
         let mut fixed = BTreeMap::new();
         let mut calendar = vec![];
-        let mut minutes = row
-            .get::<_, Option<i64>>("minutes")?
-            .into_iter()
-            .collect::<BTreeSet<_>>();
+        let mut minutes = BTreeSet::new();
+        if let Some(duration) = row.get::<_, Option<u32>>("minutes")? {
+            let window = row
+                .get::<_, Option<String>>("interval_window")?
+                .map(|w| serde_json::from_str::<IntervalWindow>(&w))
+                .transpose()?;
+            if window.is_some() {
+                calendar.push(ReminderSpec::Interval {
+                    minutes: duration,
+                    window,
+                });
+            } else {
+                minutes.insert(i64::from(duration));
+            }
+        }
         if let Some(due) = due {
             let offset = row.get::<_, Option<String>>("offset")?;
             if offset.as_deref() != Some("off") && (offset.is_some() || times.is_empty()) {
@@ -89,7 +136,10 @@ impl Rule {
                     due.map(|d| d.timestamp() - i64::from(minutes) * 60)
                 }
                 ReminderSpec::Absolute { at } => dates::due(&at).map(|d| d.timestamp()),
-                ReminderSpec::Interval { minutes: n } => {
+                ReminderSpec::Interval {
+                    minutes: n,
+                    window: None,
+                } => {
                     minutes.insert(i64::from(n));
                     None
                 }
@@ -116,6 +166,24 @@ impl Rule {
                 intervals.push((anchor, step));
             }
         }
+        // Preserve the phase while clipping every kind of signal to this generation’s pause.
+        let paused = row
+            .get::<_, Option<String>>("paused_until")?
+            .map(|s| DateTime::parse_from_rfc3339(&s).map(|d| d.timestamp()))
+            .transpose()?;
+        let started = started.max(paused.unwrap_or(started));
+        let window_from = planned_at
+            .or_else(|| due.map(|d| d.timestamp()))
+            .unwrap_or(started);
+        let calendar_from = if !calendar.is_empty()
+            && calendar
+                .iter()
+                .all(|s| matches!(s, ReminderSpec::Interval { .. }))
+        {
+            window_from
+        } else {
+            calendar_from
+        };
         Ok(Self {
             id,
             task: row.get("task_id")?,
@@ -124,6 +192,7 @@ impl Rule {
             stopped: row.get("stopped")?,
             fixed,
             calendar_from,
+            window_from,
             calendar,
             intervals,
             observed: BTreeSet::new(),
@@ -156,6 +225,20 @@ impl Rule {
         while day <= last {
             for spec in &self.calendar {
                 let time = match spec {
+                    ReminderSpec::Interval {
+                        minutes,
+                        window: Some(window),
+                    } => {
+                        add_window_slots(
+                            &mut result,
+                            day,
+                            window,
+                            *minutes,
+                            from.max(self.window_from),
+                            end,
+                        );
+                        continue;
+                    }
                     ReminderSpec::Daily { time } => time,
                     ReminderSpec::Weekly { weekdays, time }
                         if weekdays.contains(&(day.weekday().number_from_monday() as u8)) =>
@@ -179,6 +262,23 @@ impl Rule {
         result
     }
 
+    // Dense minute windows only need the first few local days to fill a native queue or a page.
+    fn queued_calendar(&self, from: i64, end: i64, limit: usize) -> BTreeSet<i64> {
+        let mut slots = BTreeSet::new();
+        let mut from = from.max(self.calendar_from);
+        while !self.calendar.is_empty() && from <= end && slots.len() < limit {
+            let stop = end.min(from + 86_400 - 1);
+            slots.extend(
+                self.calendar_slots(from, stop)
+                    .into_iter()
+                    .filter(|at| !self.observed.contains(at))
+                    .take(limit - slots.len()),
+            );
+            from = stop + 1;
+        }
+        slots
+    }
+
     fn next_slot(&self, now: i64) -> Option<i64> {
         let from = (now + 1).max(self.started);
         let fixed = self
@@ -197,9 +297,9 @@ impl Rule {
         // A 31st may skip a whole intervening month.
         let calendar_from = from.max(self.calendar_from);
         let calendar = self
-            .calendar_slots(calendar_from, calendar_from + 63 * 86_400)
-            .into_iter()
-            .find(|at| !self.observed.contains(at));
+            .queued_calendar(calendar_from, calendar_from + 63 * 86_400, 1)
+            .first()
+            .copied();
         [fixed, repeat, calendar].into_iter().flatten().min()
     }
 
@@ -224,7 +324,7 @@ impl Rule {
     fn upcoming(&self, now: i64) -> Vec<Value> {
         // Queue distant starts even if Takt quits before the usual seven-day window opens.
         let from = (now + 1).max(self.started);
-        let end = now.max(self.calendar_from) + HORIZON;
+        let end = now.max(self.calendar_from).max(self.started) + HORIZON;
         if from > end {
             return vec![];
         }
@@ -233,7 +333,13 @@ impl Rule {
             .range(from..=end)
             .map(|(&at, &title)| (at, (title, None)))
             .collect();
-        for at in self.calendar_slots(from, end) {
+        // A native repeat can cover many work-window slots with one request. Keep later independent alarms.
+        let calendar = if self.intervals.is_empty() {
+            self.queued_calendar(from, end, QUEUE_LIMIT)
+        } else {
+            self.calendar_slots(from, end)
+        };
+        for at in calendar {
             slots.entry(at).or_insert(("Task reminder", None));
         }
         for (first, step) in self.first_repeats(from) {
@@ -307,17 +413,36 @@ impl Rule {
                 .find(|at| !self.observed.contains(at));
             latest_repeat = latest_repeat.max(latest);
         }
-        let mut other = self.calendar_slots(self.started, end);
-        other.extend(self.fixed.range(self.started..=end).map(|(&at, _)| at));
-        other.retain(|at| !self.on_interval(*at) && !self.observed.contains(at));
+        let mut other = 0;
+        let mut latest_other = None;
+        let mut count_other = |at| {
+            if !self.on_interval(at) && !self.observed.contains(&at) {
+                other += 1;
+                latest_other = latest_other.max(Some(at));
+            }
+        };
+        for (&at, _) in self.fixed.range(self.started..=end) {
+            count_other(at);
+        }
+        // Count dense windows in bounded batches even after years offline.
+        let mut from = self.started.max(self.calendar_from);
+        while !self.calendar.is_empty() && from <= end {
+            let stop = end.min(from + HORIZON - 1);
+            for at in self.calendar_slots(from, stop) {
+                if !self.fixed.contains_key(&at) {
+                    count_other(at);
+                }
+            }
+            from = stop + 1;
+        }
         let confirmed = self
             .observed
             .range(self.started..=end)
             .filter(|at| self.on_interval(**at))
             .count();
         (
-            repeats - confirmed as i64 + other.len() as i64,
-            latest_repeat.max(other.last().copied()),
+            repeats - confirmed as i64 + other,
+            latest_repeat.max(latest_other),
         )
     }
 }
@@ -328,7 +453,8 @@ const RULES: &str = "SELECT r.*,t.title FROM reminder_rules r JOIN tasks t ON t.
 pub(super) fn cloud_repeats(db: &Connection, task: &str, now: i64) -> Result<BTreeSet<i64>> {
     let mut query = db.prepare_cached("SELECT t.id AS task_id, coalesce(r.id,t.id) AS id, t.title,
         coalesce(r.started,unixepoch(t.created_at),?2) AS started, NULL AS stopped, t.due_date, t.planned_date,
-        'off' AS offset, '[]' AS times, t.reminder_interval_minutes AS minutes, t.reminder_rules AS specs,coalesce(r.anchors,'{}') AS anchors
+        'off' AS offset, '[]' AS times, t.reminder_interval_minutes AS minutes, t.reminder_rules AS specs,coalesce(r.anchors,'{}') AS anchors,
+        t.reminder_paused_until AS paused_until, t.reminder_interval_window AS interval_window
         FROM tasks t LEFT JOIN reminder_rules r ON r.task_id=t.id AND r.stopped IS NULL
         WHERE t.id=?1 AND (t.reminder_interval_minutes IS NOT NULL OR EXISTS(
         SELECT 1 FROM json_each(t.reminder_rules) WHERE value->>'kind' IN ('daily','weekly','monthly','interval','planned')))")?;
@@ -338,8 +464,8 @@ pub(super) fn cloud_repeats(db: &Connection, task: &str, now: i64) -> Result<BTr
     };
     let rule = Rule::load(db, row)?;
     let from = (now + 1).max(rule.started);
-    let end = now.max(rule.calendar_from) + HORIZON;
-    let mut slots = rule.calendar_slots(from, end);
+    let end = now.max(rule.calendar_from).max(rule.started) + HORIZON;
+    let mut slots = rule.queued_calendar(from, end, QUEUE_LIMIT);
     for (first, step) in rule.first_repeats(from) {
         slots.extend(
             (first..=end)
@@ -369,21 +495,34 @@ pub(super) fn plan(db: &Connection, now: i64) -> Result<Value> {
     let mut generations = vec![];
     let mut next = BTreeMap::new();
     if enabled {
-        let daily: Value =
-            serde_json::from_str(&setting(db, crate::domain::DAILY_REMINDERS, "[]")?)?;
+        let schedule = crate::domain::board_schedule::read(db)?;
         let today = DateTime::from_timestamp(now, 0)
             .context("Invalid reminder date")?
             .with_timezone(&Local)
             .date_naive();
-        for time in crate::domain::reminder_times(&daily)? {
-            let at = dates::due(&format!("{today}T{time}"))
-                .filter(|t| t.timestamp() > now)
-                .or_else(|| dates::due(&format!("{}T{time}", today.succ_opt()?)));
-            if let Some(at) = at {
-                rows.push(
-                    json!({"key":format!("daily.{time}"),"daily":time,"at":at.timestamp(),
-                    "title":"Takt","body":"Review your task list."}),
-                );
+        // Keep one native daily trigger per time for old profiles. Partial weeks need one per day.
+        let weekdays = if schedule.weekdays.len() == 7 {
+            vec![None]
+        } else {
+            schedule.weekdays.into_iter().map(Some).collect()
+        };
+        for weekday in weekdays {
+            for time in &schedule.times {
+                let next_day = (0..=7)
+                    .filter_map(|n| today.checked_add_days(Days::new(n)))
+                    .filter(|day| {
+                        weekday.is_none_or(|d| d == day.weekday().number_from_monday() as u8)
+                    })
+                    .filter_map(|day| dates::due(&format!("{day}T{time}")))
+                    .find(|at| at.timestamp() > now);
+                if let Some(at) = next_day {
+                    let key = weekday
+                        .map_or_else(|| format!("daily.{time}"), |d| format!("weekly.{d}.{time}"));
+                    rows.push(
+                        json!({"key":key, "daily":time, "weekday":weekday, "at":at.timestamp(),
+                        "title":"Takt","body":"Review your task list."}),
+                    );
+                }
             }
         }
         let mut query = db.prepare(&format!("{RULES} WHERE r.stopped IS NULL"))?;

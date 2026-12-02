@@ -679,9 +679,12 @@ pub(super) fn handle(
                 "lastSyncAt":optional(LAST_SYNC)?,"lastError":optional(LAST_ERROR)?,"skippedRecurring":setting(&db,SKIPPED,"0")?.parse::<u64>()?}),
             )
         }
-        "calendar:toggle" => {
-            let on = arg.as_bool().context("Expected Calendar sync switch")?;
-            if on {
+        "calendar:toggle" | "calendar:resume" => {
+            let resume = channel == "calendar:resume";
+            let on = resume || arg.as_bool().context("Expected Calendar sync switch")?;
+            if resume {
+                connect(db, None, native, ConnectionMode::Resume)?;
+            } else if on {
                 let source = args
                     .get(1)
                     .filter(|v| !v.is_null())

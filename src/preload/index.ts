@@ -428,6 +428,7 @@ const untaskApi: UntaskApi = {
     duplicate: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.NOTES_DUPLICATE, id),
   },
   shortcuts: {
+    requestCommandAccess: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.SHORTCUT_REQUEST_COMMAND_ACCESS),
     reRegister: (): Promise<void> =>
       ipcRenderer.invoke(IPC_CHANNELS.SHORTCUT_UPDATE),
     getRegistrationStatus: (): Promise<ShortcutRegistrationStatusResult> =>

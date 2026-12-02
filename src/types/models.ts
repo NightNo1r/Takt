@@ -62,10 +62,12 @@ export function getDefaultStatusConfig(): TaskStatusConfig {
 // Safe to import from any process (main, preload, renderer).
 // Keep in sync with src/main/db/schema.ts.
 
+export type IntervalWindow = { start: string; end: string; weekdays: number[] };
+
 export type ReminderRule =
   | { kind: 'planned' }
   | { kind: 'before'; minutes: number }
-  | { kind: 'interval'; minutes: number }
+  | { kind: 'interval'; minutes: number; window?: IntervalWindow }
   | { kind: 'absolute'; at: string }
   | { kind: 'daily'; time: string }
   | { kind: 'weekly'; weekdays: number[]; time: string }
@@ -92,6 +94,8 @@ export type Task = {
   reminderTimes?: string[];
   reminderRules?: ReminderRule[];
   reminderIntervalMinutes?: number | null;
+  reminderIntervalWindow?: IntervalWindow | null;
+  reminderPausedUntil?: string | null;
   order: number | null;
   createdAt: string | null;
   completedAt: string | null;

@@ -258,6 +258,7 @@ export type UntaskApi = {
     duplicate: (id: string) => Promise<Note | undefined>;
   };
   shortcuts: {
+    requestCommandAccess: () => Promise<void>;
     reRegister: () => Promise<void>;
     getRegistrationStatus: () => Promise<ShortcutRegistrationStatusResult>;
   };

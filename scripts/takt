@@ -38,6 +38,18 @@ def wall_time(value):
     return value
 
 
+def weekdays(value):
+    names = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+    if value.lower() == "none":
+        return []
+    if value.lower() == "all":
+        return list(range(1, len(names) + 1))
+    days = value.lower().split(",")
+    if any(day not in names for day in days):
+        raise argparse.ArgumentTypeError("use comma-separated weekdays, e.g. mon,wed,fri")
+    return sorted({names.index(day) + 1 for day in days})
+
+
 def interval_minutes(value):
     match = re.fullmatch(r"([1-9][0-9]{0,4})([mh])", value)
     if match:
@@ -66,6 +78,16 @@ def task_fields(parser):
                           metavar="DURATION", help="repeat from the planned start, otherwise from the deadline or one interval after setup, e.g. 2h")
     if parser.get_default("channel") == "task:update":
         interval.add_argument("--clear-interval", action="store_true", help="stop interval reminders")
+    window = parser.add_mutually_exclusive_group()
+    window.add_argument("--remind-window", metavar="HH:MM-HH:MM",
+                        help="restart interval reminders at this local opening time; end inclusive")
+    parser.add_argument("--remind-days", metavar="DAYS",
+                        help="with --remind-window: weekdays, weekends or mon,wed,fri (default: all days)")
+    pause = parser.add_mutually_exclusive_group()
+    pause.add_argument("--pause-until", metavar="TIMESTAMP", help="pause all reminders for this task until this local or offset ISO date/time")
+    if parser.get_default("channel") == "task:update":
+        window.add_argument("--clear-window", action="store_true", help="restore the continuous interval cadence")
+        pause.add_argument("--resume-reminders", action="store_true", help="resume all task reminders on their usual schedule")
     reminders = parser.add_mutually_exclusive_group()
     reminders.add_argument("--remind-at", dest="reminderTimes", action="append", type=wall_time,
                            help="local HH:MM on the due date; repeat for multiple notifications")
@@ -97,8 +119,9 @@ def parse_args(argv):
         sub = group.add_parser(name, help=description, description=description)
         sub.set_defaults(channel=channel)
         if channel in ("task:create", "task:update", "task:bulk-change", "task:complete", "task:reopen",
-                       "task:delete", "task:restore", "notes:edit-block", "task:skip", "cli:batch", "task:undo-last-user-action", "task:redo-last-user-action",
+                       "task:add-reminder-rule", "task:remove-reminder-rule", "task:delete", "task:restore", "notes:edit-block", "task:skip", "cli:batch", "task:undo-last-user-action", "task:redo-last-user-action",
                        "notes:create", "notes:append-text", "notes:replace-text", "notes:archive", "notes:restore",
+                       "review:submit", "review:apply", "review:dismiss",
                        "cli:capture-save", "cli:capture-apply", "cli:capture-link", "cli:capture-forget",
                        "cli:attachment-add", "cli:attachment-remove-task", "backup:cli-restore"):
             sub.add_argument("--request-id", type=nonempty, help="reuse the same ID and arguments when retrying")
@@ -124,6 +147,9 @@ def parse_args(argv):
     listing.add_argument("--priority", choices=PRIORITIES)
     listing.add_argument("--limit", type=int, choices=range(1, 501), metavar="1..500")
     listing.add_argument("--unscheduled", action="store_true", default=None, help="open tasks without a plan or deadline, including subtasks")
+    listing.add_argument("--started", action="store_true", default=None, help="open tasks whose planned start has passed")
+    listing.add_argument("--without-next-reminder", dest="withoutNextReminder", action="store_true", default=None,
+                         help="open tasks without a computed future reminder")
     listing.add_argument("--view", choices=("all","inbox","today","upcoming","overdue"))
     listing.add_argument("--sort", choices=("default","due","plan","created","priority"))
     listing.add_argument("--due-from", dest="dueFrom", type=lambda v: dt.date.fromisoformat(v).isoformat())
@@ -151,7 +177,13 @@ def parse_args(argv):
     delete = command(task, "delete", "task:delete", "delete one or more tasks by ID")
     delete.add_argument("ids", nargs="+", metavar="ID", type=nonempty)
     delete.add_argument("--cascade", action="store_true", help="also delete subtasks of a single parent")
-    for sub in (move, delete):
+    remind = command(task, "remind", "task:bulk-change", "add reminders to selected open tasks with one Undo")
+    remind.add_argument("ids", nargs="+", metavar="ID", type=nonempty)
+    remind.add_argument("--reminder-rule", action="append", type=json.loads, help="append an independent JSON rule")
+    remind.add_argument("--remind-every", type=interval_minutes, metavar="DURATION")
+    remind.add_argument("--remind-before", action="append", metavar="DURATION")
+    remind.add_argument("--remind-on-start", action="store_true")
+    for sub in (move, delete, remind):
         sub.add_argument("--if-revision", action="append", type=nonempty, metavar="TOKEN",
                          help="one revision per ID, in argument order; guarded cascades require treeRevision from task get")
     for verb, channel in [("get", "get"), ("done", "complete"), ("reopen", "reopen"), ("skip", "skip"), ("series", "series")]:
@@ -163,6 +195,21 @@ def parse_args(argv):
             sub.add_argument("--if-revision", action="append", type=nonempty, metavar="TOKEN",
                              help="require the task revision; use treeRevision with --cascade")
             sub.add_argument("--cascade", action="store_true", help="also apply to subtasks")
+
+    review = groups.add_parser("review", help="review proposed board changes").add_subparsers(required=True)
+    for verb, help_text in (("list", "list pending proposals"), ("snapshot", "read up to 100 open tasks with revisions"),
+                            ("run", "run the configured weekly review now")):
+        command(review, verb, "review:" + verb, help_text)
+    command(review, "get", "review:get", "read one pending proposal").add_argument("id", type=nonempty)
+    command(review, "submit", "review:submit", "queue proposals for approval").add_argument("--file", default="-")
+    for verb in ("apply", "dismiss"):
+        command(review, verb, "review:" + verb, verb + " selected proposal IDs").add_argument("ids", nargs="+", type=nonempty)
+    schedule = command(review, "schedule", "review:schedule", "read or update weekly external review in local time")
+    enabled = schedule.add_mutually_exclusive_group()
+    enabled.add_argument("--on", dest="enabled", action="store_true", default=None, help="use currently selected external AI provider")
+    enabled.add_argument("--off", dest="enabled", action="store_false", default=None)
+    schedule.add_argument("--day", type=int, choices=range(1,8), help="ISO weekday, Monday=1")
+    schedule.add_argument("--time", help="local HH:MM")
 
     capture = groups.add_parser("capture", help="work with saved capture sources without a model").add_subparsers(required=True)
     command(capture, "save", "cli:capture-save", "save the original text").add_argument("text", type=nonempty)
@@ -207,7 +254,18 @@ def parse_args(argv):
     sub.add_argument("id",type=nonempty)
     sub.add_argument("--note",dest="noteId",type=nonempty)
     reminder=groups.add_parser("reminder",help="inspect delivery history and snooze a particular signal").add_subparsers(required=True)
+    command(reminder, "coverage", "notifications:coverage", "check each open task against the current macOS queue before quitting")
     command(reminder,"history","notifications:history","list reminder history and actionable signals")
+    board = command(reminder, "schedule", "cli:board-schedule", "read or update the board check-in schedule in local time")
+    board.add_argument("--days", dest="weekdays", type=weekdays, help="replace weekdays: mon,wed,fri, all, or none")
+    times = board.add_mutually_exclusive_group()
+    times.add_argument("--time", dest="times", action="append", type=wall_time, help="repeat to replace check-in times")
+    times.add_argument("--clear-times", dest="times", action="store_const", const=[], help="disable board check-ins")
+    for verb in ("add", "remove"):
+        rule = command(reminder, verb + "-rule", "task:" + verb + "-reminder-rule", verb + " one independent task reminder rule")
+        rule.add_argument("id", type=nonempty, help="task ID")
+        rule.add_argument("rule", type=json.loads, help='one JSON rule, e.g. {"kind":"planned"}')
+        rule.add_argument("--if-revision", dest="ifRevision", type=nonempty)
     signals = command(reminder, "list", "notifications:occurrences", "list individual signals with their stable identities")
     signals.add_argument("--task", dest="taskId", type=nonempty)
     signals.add_argument("--view", choices=("history", "upcoming"))
@@ -220,6 +278,15 @@ def parse_args(argv):
     sub.add_argument("--for",dest="action",required=True,choices=("30m","2h","tomorrow"))
     sync = groups.add_parser("sync", help="inspect and synchronize Apple integrations").add_subparsers(required=True)
     services = ("reminders", "calendar")
+    for verb in ("on", "off", "sources"):
+        switch = command(sync, verb, "cli:sync-" + verb, {
+            "on": "resume the linked target or explicitly select an account",
+            "off": "disable this service and retain its link",
+            "sources": "list writable accounts for this service",
+        }[verb])
+        switch.add_argument("service", choices=services)
+        if verb == "on":
+            switch.add_argument("--source", dest="sourceId", type=nonempty, help="use or create the Takt list/calendar in this account")
     info = command(sync, "status", "cli:sync-status", "read service status and optionally a task's local link")
     info.add_argument("service", nargs="?", choices=services)
     info.add_argument("--task", dest="taskId", type=nonempty)
@@ -240,6 +307,8 @@ def parse_args(argv):
         if args.request_id:
             parser.error("--request-id applies only to a committed batch")
         args.channel = "cli:batch-preview"
+    if args.channel == "cli:board-schedule" and (args.times is not None or args.weekdays is not None):
+        args.channel = "cli:set-board-schedule"
     if args.channel == "cli:sync-now":
         args.channel = "reminders:force-sync" if args.service == "reminders" else "calendar:sync"
     if getattr(args, "noteId", None):
@@ -259,6 +328,18 @@ def parse_args(argv):
         else:
             args.channel = "task:bulk-change"
     return args
+
+
+def reminder_rules(args):
+    rules = list(args.reminder_rule or [])
+    if getattr(args, "remind_on_start", False):
+        rules.append({"kind": "planned"})
+    for offset in args.remind_before or []:
+        match = re.fullmatch(r"([0-9]+)([mhd])", offset)
+        if not match:
+            raise ValueError("--remind-before requires e.g. 3d, 1h or 15m")
+        rules.append({"kind": "before", "minutes": int(match[1]) * {"m": 1, "h": 60, "d": 1440}[match[2]]})
+    return rules
 
 
 def local_clock():
@@ -339,11 +420,15 @@ def legacy_schedules(fields, args, zone):
 
 def request_args(args, now):
     channel = args.channel
-    if channel == "cli:sync-status":
-        return [{k:v for k,v in vars(args).items() if k in ("service", "taskId") and v is not None}]
+    if channel == "cli:board-schedule":
+        return []
+    if channel in ("task:add-reminder-rule", "task:remove-reminder-rule", "cli:set-board-schedule"):
+        return [{k:v for k,v in vars(args).items() if k in ("id", "rule", "ifRevision", "times", "weekdays") and v is not None}]
+    if channel in ("cli:sync-status", "cli:sync-on", "cli:sync-off", "cli:sync-sources"):
+        return [{k:v for k,v in vars(args).items() if k in ("service", "taskId", "sourceId") and v is not None}]
     if channel in ("reminders:force-sync", "calendar:sync"):
         return []
-    if channel in ("cli:profile","cli:doctor","notifications:history","cli:history-head","backup:create","backup:offsite-create","backup:cli-list"):
+    if channel in ("cli:profile","cli:doctor","notifications:coverage","notifications:history","cli:history-head","backup:create","backup:offsite-create","backup:cli-list"):
         return []
     if channel in ("backup:cli-verify","backup:cli-restore"):
         return [{"source":str(args.file.expanduser().absolute())}]
@@ -359,7 +444,15 @@ def request_args(args, now):
         return [{"id": args.id}]
     if channel == "task:reopen" and args.standalone:
         return [{"id": args.id, "standalone": True}]
-    if channel in ("cli:batch", "cli:batch-preview", "cli:capture-apply"):
+    if channel == "review:schedule":
+        return [{k:v for k,v in vars(args).items() if k in ("enabled","day","time") and v is not None}]
+    if channel == "review:get":
+        return [args.id]
+    if channel in ("review:apply", "review:dismiss"):
+        return [args.ids]
+    if channel in ("review:snapshot","review:list","review:run"):
+        return []
+    if channel in ("cli:batch", "cli:batch-preview", "cli:capture-apply","review:submit"):
         if args.file == "-":
             operations = json.load(sys.stdin)
         else:
@@ -393,7 +486,15 @@ def request_args(args, now):
         if revisions and len(revisions) != len(ids):
             raise ValueError("supply one --if-revision token per ID, in argument order")
     if channel == "task:bulk-change":
-        action = {"status": args.status} if hasattr(args, "status") else {"delete": True}
+        if hasattr(args, "reminder_rule"):
+            rules = reminder_rules(args)
+            if args.remind_every:
+                rules.append({"kind": "interval", "minutes": args.remind_every})
+            if not rules:
+                raise ValueError("specify at least one reminder rule")
+            action = {"addReminderRules": rules}
+        else:
+            action = {"status": args.status} if hasattr(args, "status") else {"delete": True}
         if revisions:
             action["ifRevisions"] = dict(zip(ids, revisions))
         return [{"ids": args.ids, **action}]
@@ -405,6 +506,31 @@ def request_args(args, now):
     if channel in ("task:create", "task:update"):
         fields = {k: v for k, v in vars(args).items()
                   if k in ("id", "title", "body", "tags", "today", "priority", "reminderTimes", "reminderIntervalMinutes", "status", "parentId", "recurrence", "recurrenceZone", "reminderOffset") and v is not None}
+        if args.remind_days and not args.remind_window:
+            raise ValueError("--remind-days requires --remind-window")
+        if args.remind_window:
+            clocks = args.remind_window.split("-")
+            if len(clocks) != 2 or not all(re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", t) for t in clocks) or clocks[0] >= clocks[1]:
+                raise ValueError("--remind-window requires ascending local times, e.g. 10:00-18:00")
+            names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+            days = (args.remind_days or ",".join(names)).lower()
+            selected = {"weekdays": names[:5], "weekends": names[5:]}.get(days, days.split(","))
+            if any(day not in names for day in selected):
+                raise ValueError("--remind-days expects weekdays, weekends or a list such as mon,wed,fri")
+            fields["reminderIntervalWindow"] = {"start": clocks[0], "end": clocks[1],
+                                                "weekdays": [i for i, d in enumerate(names, 1) if d in selected]}
+        if getattr(args, "clear_window", False):
+            fields["reminderIntervalWindow"] = None
+        if args.pause_until:
+            value = due_date(argparse.Namespace(delay=None, due=args.pause_until, at=None), now)
+            if "T" not in value:
+                raise ValueError("--pause-until requires a date and time")
+            moment = dt.datetime.fromisoformat(value)
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=now.tzinfo)
+            fields["reminderPausedUntil"] = moment.isoformat(timespec="auto")
+        if getattr(args, "resume_reminders", False):
+            fields["reminderPausedUntil"] = None
         # Interpret relative days and DST transitions in the selected series zone.
         if args.recurrenceZone:
             try:
@@ -415,15 +541,7 @@ def request_args(args, now):
         if plan is not None:
             fields["plannedDate"] = plan
         if args.reminder_rule or args.remind_before or getattr(args, "remind_on_start", False):
-            rules=list(args.reminder_rule or [])
-            if getattr(args, "remind_on_start", False):
-                rules.append({"kind":"planned"})
-            for offset in args.remind_before or []:
-                match = re.fullmatch(r"([0-9]+)([mhd])",offset)
-                if not match:
-                    raise ValueError("--remind-before requires e.g. 3d, 1h or 15m")
-                rules.append({"kind":"before","minutes":int(match[1])*{"m":1,"h":60,"d":1440}[match[2]]})
-            fields["reminderRules"]=rules
+            fields["reminderRules"] = reminder_rules(args)
         for flag,field in [("plan","plannedDate"),("parent","parentId"),("recurrence","recurrence"),("tz","recurrenceZone"),("rules","reminderRules"),("reminder_offset","reminderOffset")]:
             if getattr(args,"clear_"+flag,False):
                 if field in fields:
@@ -558,7 +676,7 @@ def execute(channel, args, request_id=None):
         raise ValueError("the encoded command exceeds Takt's 1 MiB request limit")
     with connect(root) as stream:
         try:
-            if channel.startswith("backup:") or channel in ("calendar:sync", "reminders:force-sync", "cli:sync-status"):
+            if channel.startswith(("backup:", "cli:sync-")) or channel in ("review:run", "calendar:sync", "reminders:force-sync"):
                 stream.settimeout(180)
             stream.sendall(data)
             with stream.makefile("rb") as reader:

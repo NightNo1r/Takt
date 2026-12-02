@@ -1,4 +1,5 @@
 import { t } from '../../lib/i18n';
+import { BoardReview } from './BoardReview';
 import { TaskTrash } from './TaskTrash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -396,6 +397,7 @@ export const SettingsTasks = () => {
           />
         </SettingsRow>
       </SettingsSection>
+      <BoardReview />
       <TaskTrash />
     </div>
   );

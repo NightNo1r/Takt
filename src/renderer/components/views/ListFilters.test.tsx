@@ -37,7 +37,7 @@ it('includes open tasks and subtasks without either date regardless of workflow 
     { id: 'planned', plannedDate: '2027-01-01' }, { id: 'dated', dueDate: '2027-01-02' },
     { id: 'complete', status: 'done' }, { id: 'cancelled', status: 'cancelled' },
   ];
-  expect(filterTasks(tasks as Task[], { ...DEFAULT_FILTERS, unscheduled: true }).map(t => t.id)).toEqual(['plain', 'child']);
+  expect(filterTasks(tasks as Task[], { ...DEFAULT_FILTERS, inboxScope: 'unscheduled' }).map(t => t.id)).toEqual(['plain', 'child']);
 });
 
 it('switches visible task labels while preserving status and recurrence values', async () => {

@@ -52,6 +52,7 @@ export const IPC_CHANNELS = {
   APP_GET_UI_SCALE: 'app:get-ui-scale',
   APP_SET_UI_SCALE: 'app:set-ui-scale',
   APP_GET_VERSION: 'app:get-version',
+  SHORTCUT_REQUEST_COMMAND_ACCESS: 'shortcut:request-command-access',
   SHORTCUT_UPDATE: 'shortcut:update',
   SHORTCUT_GET_REGISTRATION_STATUS: 'shortcut:get-registration-status',
 
@@ -344,7 +345,7 @@ export type TaskDeleteRequestPayload = string | {
 export type TrashTask = { id: string; title: string; parentId: string | null; deletedAt: string };
 
 export type TaskBulkChange = { ids: string[] } & (
-  { status: NonNullable<Task['status']> } | { delete: true }
+  { status: NonNullable<Task['status']> } | { delete: true } | { addReminderRules: NonNullable<Task['reminderRules']> }
 );
 
 export type TaskCompleteRequestPayload = string | {
@@ -403,6 +404,7 @@ export type UiScaleResult = {
 };
 
 export type ShortcutRegistrationStatusResult = {
+  inputMonitoring?: boolean;
   status: Record<string, boolean>;
 };
 
@@ -662,7 +664,15 @@ export type ReminderOccurrence = {
 };
 export type ReminderPageRequest = { view?: ReminderView; taskId?: string; cursor?: string; limit?: number };
 export type ReminderPage = { items: ReminderOccurrence[]; nextCursor: string | null };
+export type ReminderCoverage = {
+  taskId: string;
+  title: string;
+  state: 'registered' | 'missing' | 'permission' | 'unknown' | 'noRule' | 'noNext' | 'disabled';
+  at: number | null;
+  generation: string | null;
+};
 export type ReminderDiagnostics = {
+  coverage: ReminderCoverage[];
   enabled: boolean;
   permission: 'granted' | 'denied' | 'undetermined' | 'unavailable' | 'unknown';
   history: UnconfirmedReminder[];

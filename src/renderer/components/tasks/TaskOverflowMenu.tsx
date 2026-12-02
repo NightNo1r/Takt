@@ -114,6 +114,7 @@ const TaskMenuContent = ({
         reminderTimes: taskToCopy.reminderTimes,
         reminderRules: taskToCopy.reminderRules,
         reminderIntervalMinutes: taskToCopy.reminderIntervalMinutes,
+        reminderIntervalWindow: taskToCopy.reminderIntervalWindow,
         reminderOffset: isReminderOffset(taskToCopy.reminderOffset)
           ? taskToCopy.reminderOffset
           : null,

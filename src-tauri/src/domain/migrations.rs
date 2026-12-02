@@ -145,4 +145,14 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "a5ad4f62c85805095dbf2e719ed3540df5d025cdeba6123ac4ac860652b57626",
         include_str!("migrations/0028_planned_reminders.sql"),
     ),
+    (
+        1797379200000,
+        "d3ef236b2dee8e9f2b7061e0a6a1d3a58310b464c050088f6321ee3b58f60766",
+        include_str!("migrations/0029_reminder_windows.sql"),
+    ),
+    (
+        1797465600000,
+        "d09deaf53d0c9adf4e9b1c9376ab2f65942f19dd3f6618d5d292903b22e9fe07",
+        include_str!("migrations/0030_board_proposals.sql"),
+    ),
 ];

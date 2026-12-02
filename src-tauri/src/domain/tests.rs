@@ -1459,3 +1459,76 @@ fn cli_edit_nested_paragraph_preserves_other_blocks_and_styles() {
         json!({"type":"text","text":"Г","styles":{"italic":true}})
     );
 }
+
+#[test]
+fn reminder_bulk_undo_and_filters() {
+    let mut db = database();
+    let expired = call(
+        &mut db,
+        "task:create",
+        json!({"title":"Expired","status":"waiting","plannedDate":"2020-01-01","reminderRules":[{"kind":"absolute","at":"2020-01-02T10:00"}]}),
+    );
+    let span = call(
+        &mut db,
+        "task:create",
+        json!({"title":"Underway","dueDate":"2090-01-01","plannedDate":"2020-01-01"}),
+    );
+    let plain = task(&mut db, "Plain");
+    let closed = call(
+        &mut db,
+        "task:create",
+        json!({"title":"Closed","status":"done","plannedDate":"2020-01-01"}),
+    );
+    let list_ids = |db: &mut Connection, arg| {
+        call(db, "task:list", arg)
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].clone())
+            .collect::<Vec<_>>()
+    };
+    let started = list_ids(&mut db, json!({"started":true}));
+    assert!(
+        started.contains(&expired["id"]) && started.contains(&span["id"]) && started.len() == 2
+    );
+    assert_eq!(
+        list_ids(&mut db, json!({"view":"today","started":true})),
+        started
+    );
+    let no_next = list_ids(&mut db, json!({"withoutNextReminder":true}));
+    assert_eq!(
+        list_ids(&mut db, json!({"view":"inbox","withoutNextReminder":true})),
+        no_next
+    );
+    assert!(
+        no_next.contains(&expired["id"]) && no_next.contains(&plain["id"]) && no_next.len() == 2
+    );
+
+    let ids = json!([expired["id"], plain["id"]]);
+    let rule = json!([{"kind":"daily","time":"16:30"}]);
+    let change = json!({"ids":ids,"addReminderRules":rule});
+    for invalid in [
+        json!({"ids":ids,"addReminderRules":[{"kind":"planned"}]}),
+        json!({"ids":[expired["id"],closed["id"]],"addReminderRules":rule}),
+        json!({"ids":ids,"addReminderRules":rule,"delete":true}),
+    ] {
+        assert!(dispatch(&mut db, "task:bulk-change", &[invalid]).is_err());
+        assert_eq!(call(&mut db, "task:get", expired["id"].clone()), expired);
+    }
+    assert_eq!(
+        call(&mut db, "task:bulk-change", change.clone())["changed"],
+        2
+    );
+    assert_eq!(call(&mut db, "task:bulk-change", change)["changed"], 0);
+    assert!(list_ids(&mut db, json!({"withoutNextReminder":true})).is_empty());
+    assert_eq!(
+        call(&mut db, "task:get", expired["id"].clone())["reminderRules"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    call(&mut db, "task:undo-last-user-action", Value::Null);
+    assert_eq!(call(&mut db, "task:get", expired["id"].clone()), expired);
+    assert_eq!(call(&mut db, "task:get", plain["id"].clone()), plain);
+}

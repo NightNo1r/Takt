@@ -251,11 +251,10 @@ pub(super) fn command(
                 "Cannot modify sensitive keys via generic settings API."
             );
             let value = string(args.get(1).unwrap_or(&Value::Null))?;
-            if key == DAILY_REMINDERS {
+            if matches!(key, DAILY_REMINDERS | board_schedule::BOARD_WEEKDAYS) {
                 let parsed = serde_json::from_str(value)?;
-                let times = serde_json::to_string(&reminder_times(&parsed)?)?;
-                put_setting(db, key, &times)?;
-                return Ok(json!({"key":key,"value":times}));
+                let normalized = board_schedule::write_field(db, key, &parsed)?;
+                return Ok(json!({"key":key,"value":normalized}));
             }
             put_setting(db, key, value)?;
             Ok(json!({"key":key,"value":value}))

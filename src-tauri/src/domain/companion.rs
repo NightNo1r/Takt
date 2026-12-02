@@ -3,6 +3,9 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use ring::digest::{digest, SHA256};
 use std::{collections::HashMap, path::Path};
 
+#[path = "board_review.rs"]
+mod board_review;
+
 const UNDO_STATE: &str = "tasks.undo_state";
 
 fn anchor(db: &Connection, key: &str) -> Result<String> {
@@ -156,7 +159,12 @@ fn cli_task(db: &Connection, channel: &str, arg: &Value) -> Result<Value> {
     // Guards run under the same savepoint as the write, after any idempotent replay.
     if matches!(
         channel,
-        "task:update" | "task:delete" | "task:bulk-change" | "task:complete"
+        "task:update"
+            | "task:delete"
+            | "task:bulk-change"
+            | "task:complete"
+            | "task:add-reminder-rule"
+            | "task:remove-reminder-rule"
     ) {
         guard_task(db, arg)?;
     }
@@ -184,7 +192,7 @@ fn cli_task(db: &Connection, channel: &str, arg: &Value) -> Result<Value> {
             .and_then(Value::as_array_mut)
             .map(Vec::as_mut_slice),
         "task:get" | "task:create" | "task:update" | "task:complete" | "task:reopen"
-        | "task:skip"
+        | "task:skip" | "task:add-reminder-rule" | "task:remove-reminder-rule"
             if value.is_object() =>
         {
             Some(std::slice::from_mut(&mut value))
@@ -283,6 +291,8 @@ fn batch(db: &Connection, items: &Value) -> Result<Value> {
                     | "reminderRules"
                     | "reminderTimes"
                     | "reminderIntervalMinutes"
+                    | "reminderIntervalWindow"
+                    | "reminderPausedUntil"
             )),
             "Unknown batch task field"
         );
@@ -342,6 +352,7 @@ pub(crate) fn dispatch(
     let mut created = Vec::new();
     let result = (|| -> Result<Value> {
         let value = match channel {
+            ch if ch.starts_with("review:") => board_review::command(&tx,ch,arg)?,
             "cli:batch" => batch(&tx,arg)?,
             "cli:capture-save" => capture_sources::save(&tx,string(&arg["text"])?)?,
             "cli:capture-list" => capture_sources::list(&tx,arg["cursor"].as_i64())?,
@@ -362,6 +373,8 @@ pub(crate) fn dispatch(
                 capture_sources::link(&tx,source,&ids)?;
                 json!({"id":source,"taskIds":ids})
             }
+            "cli:board-schedule" => json!(board_schedule::read(&tx)?),
+            "cli:set-board-schedule" => board_schedule::update(&tx,arg)?,
             "cli:history-head" => history::heads(&tx)?,
             "cli:history" => json!(rows(&tx,"SELECT id,task_id,action,source,created_at,action_group FROM task_events WHERE (?1 IS NULL OR task_id=?1) ORDER BY rowid DESC LIMIT ?2",params![arg["id"].as_str(),limit(arg.get("limit"),50,500)? as i64])?),
             "cli:attachment-add" => {
@@ -407,6 +420,98 @@ pub(crate) fn dispatch(
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn rule_edits_merge_and_guard_replays() {
+        let temp = tempdir().unwrap();
+        let profile = crate::Profile::open(temp.path().to_path_buf()).unwrap();
+        let mut db = profile.connection().unwrap();
+        let mut call = |op: &str, arg: Value, key: Option<&str>| {
+            dispatch(&mut db, &profile.dir, op, &[arg], key)
+        };
+        let weekly = json!({"kind":"weekly","weekdays":[1,5],"time":"09:00"});
+        let equivalent = json!({"kind":"weekly","weekdays":[5,1,1],"time":"09:00"});
+        let task = call(
+            "task:create",
+            json!({"title":"call","reminderIntervalMinutes":40,
+            "reminderRules":[weekly],"plannedDate":"2030-01-10T09:30"}),
+            None,
+        )
+        .unwrap();
+        let input =
+            json!({"id":task["id"],"ifRevision":task["revision"],"rule":{"kind":"planned"}});
+        let added = call("task:add-reminder-rule", input.clone(), Some("add")).unwrap();
+        assert_eq!(added["reminderRules"], json!([{"kind":"planned"},weekly]));
+        assert_eq!(added["reminderIntervalMinutes"], 40);
+        assert_ne!(added["revision"], task["revision"]);
+        assert_eq!(
+            call("task:add-reminder-rule", input.clone(), Some("add")).unwrap(),
+            added
+        );
+        assert!(call("task:add-reminder-rule", input, None).is_err());
+        let again = json!({"id":task["id"],"rule":equivalent});
+        assert_eq!(
+            call("task:add-reminder-rule", again.clone(), None).unwrap(),
+            added
+        );
+        let removed = call("task:remove-reminder-rule", again.clone(), None).unwrap();
+        assert_eq!(removed["reminderRules"], json!([{"kind":"planned"}]));
+        assert_eq!(removed["reminderIntervalMinutes"], 40);
+        assert_eq!(
+            call("task:remove-reminder-rule", again, None).unwrap(),
+            removed
+        );
+        call(
+            "task:update",
+            json!({"id":task["id"],"plannedDate":null}),
+            None,
+        )
+        .unwrap();
+        let other = json!({"id":task["id"],"rule":{"kind":"daily","time":"19:30"}});
+        let dormant = call("task:add-reminder-rule", other, None).unwrap();
+        assert_eq!(
+            dormant["reminderRules"],
+            json!([{"kind":"planned"},{"kind":"daily","time":"19:30"}])
+        );
+        let unplanned = call("task:create", json!({"title":"no plan"}), None).unwrap();
+        assert!(call(
+            "task:add-reminder-rule",
+            json!({"id":unplanned["id"],"rule":{"kind":"planned"}}),
+            None
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn board_schedule_preserves_legacy_and_partial_edits() {
+        let temp = tempdir().unwrap();
+        let profile = crate::Profile::open(temp.path().to_path_buf()).unwrap();
+        let mut db = profile.connection().unwrap();
+        super::super::dispatch(
+            &mut db,
+            "settings:set",
+            &[json!(DAILY_REMINDERS), json!(r#"["14:00","09:00"]"#)],
+        )
+        .unwrap();
+        let mut call = |op: &str, patch| dispatch(&mut db, &profile.dir, op, &[patch], None);
+        assert_eq!(
+            call("cli:board-schedule", Value::Null).unwrap(),
+            json!({"weekdays":[1,2,3,4,5,6,7],"times":["09:00","14:00"]})
+        );
+        let set = call("cli:set-board-schedule", json!({"weekdays":[5,1,5]})).unwrap();
+        assert_eq!(set, json!({"weekdays":[1,5],"times":["09:00","14:00"]}));
+        assert!(call(
+            "cli:set-board-schedule",
+            json!({"weekdays":[4],"times":["29:30"]})
+        )
+        .is_err());
+        assert!(call("cli:set-board-schedule", json!({"weekdays":[0]})).is_err());
+        assert_eq!(call("cli:board-schedule", Value::Null).unwrap(), set);
+        assert_eq!(
+            call("cli:set-board-schedule", json!({"times":[]})).unwrap(),
+            json!({"weekdays":[1,5],"times":[]})
+        );
+    }
 
     #[test]
     fn atomic_batch_retries_and_history() {

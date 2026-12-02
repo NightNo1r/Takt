@@ -78,7 +78,7 @@ fn quick(app: &AppHandle) -> Result<()> {
     let win = app
         .get_webview_window(QUICK)
         .context("Quick Add unavailable")?;
-    if win.is_visible()? {
+    if win.is_visible()? && win.is_focused()? {
         win.hide()?;
         return Ok(());
     }
@@ -91,8 +91,23 @@ fn quick(app: &AppHandle) -> Result<()> {
             area.position.y + (area.size.height / 5) as i32,
         ))?;
     }
-    win.show()?;
-    win.set_focus()?;
+    #[cfg(target_os = "macos")]
+    {
+        let capture = win.clone();
+        win.run_on_main_thread(move || {
+            unsafe extern "C" {
+                fn takt_focus_capture(window: *mut std::ffi::c_void);
+            }
+            if let Ok(window) = capture.ns_window() {
+                unsafe { takt_focus_capture(window) };
+            }
+        })?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        win.show()?;
+        win.set_focus()?;
+    }
     if *app.state::<Desktop>().quick_ready.lock().unwrap() {
         win.emit("quick-add:payload", quick_payload(app))?;
     }
@@ -177,6 +192,32 @@ fn shortcuts(app: &AppHandle) -> Result<Value> {
     }
     *app.state::<Desktop>().shortcut_status.lock().unwrap() = result.clone();
     Ok(json!({"status":result}))
+}
+
+// Read the live modifier monitor as well as ordinary hotkey registration.
+pub(crate) fn shortcut_status(app: &AppHandle) -> Result<Value> {
+    let mut status = app
+        .state::<Desktop>()
+        .shortcut_status
+        .lock()
+        .unwrap()
+        .clone();
+    #[cfg(target_os = "macos")]
+    if app
+        .state::<Profile>()
+        .setting("shortcut.quickAdd")?
+        .as_deref()
+        .unwrap_or(DOUBLE_COMMAND)
+        == DOUBLE_COMMAND
+    {
+        unsafe extern "C" {
+            fn takt_command_status() -> i32;
+        }
+        let mode = unsafe { takt_command_status() };
+        status["shortcut.quickAdd"] = json!(mode == 2);
+        return Ok(json!({"status":status,"inputMonitoring":mode != 0}));
+    }
+    Ok(json!({"status":status}))
 }
 
 fn apply_dock(app: &AppHandle, mode: &str) -> Result<()> {
@@ -586,9 +627,14 @@ pub async fn dispatch(win: &WebviewWindow, channel: &str, args: &[Value]) -> Res
         "shortcut:update" => {
             shortcuts(app)?;
         }
-        "shortcut:get-registration-status" => {
-            return Ok(json!({"status":*state.shortcut_status.lock().unwrap()}))
+        #[cfg(target_os = "macos")]
+        "shortcut:request-command-access" => {
+            unsafe extern "C" {
+                fn takt_request_command_access();
+            }
+            unsafe { takt_request_command_access() };
         }
+        "shortcut:get-registration-status" => return shortcut_status(app),
         "shell:open-external" => {
             let url = tauri::Url::parse(first.as_str().context("Missing URL")?)?;
             if !matches!(url.scheme(), "http" | "https" | "x-apple.systempreferences") {

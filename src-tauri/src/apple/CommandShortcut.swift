@@ -6,6 +6,8 @@ private var reportEdge: CommandEdge?
 private var modifierTap: CFMachPort?
 private var tapSource: CFRunLoopSource?
 private var localMonitor: Any?
+private var activationObserver: NSObjectProtocol?
+private var lastAccess = false
 
 // A flags-only tap sees both Command keys across apps without observing typed characters.
 private func reportCommand(_ event: CGEvent) {
@@ -24,6 +26,8 @@ private func reportCommand(_ event: CGEvent) {
 func setCommandMonitor(_ report: (@convention(c) (Int32, Double, UInt32) -> Void)?) -> Bool {
     // App startup and changes from Settings can enter on different threads.
     func configure() -> Bool {
+        if let observer = activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        activationObserver = nil
         if let source = tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let tap = modifierTap { CFMachPortInvalidate(tap) }
         if let local = localMonitor { NSEvent.removeMonitor(local) }
@@ -34,8 +38,18 @@ func setCommandMonitor(_ report: (@convention(c) (Int32, Double, UInt32) -> Void
         guard let report else { return true }
         report(-1, 0, 0)
 
+        // Reinstall after a permission change even when Settings returns focus to another app.
+        lastAccess = CGPreflightListenEventAccess()
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { _ in
+            if lastAccess != CGPreflightListenEventAccess(), let callback = reportEdge {
+                _ = setCommandMonitor(callback)
+            }
+        }
         let mask = CGEventMask(1) << CGEventType.flagsChanged.rawValue
-        let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap,
+        // Observe only modifier transitions, ahead of other session event taps.
+        let tap = lastAccess ? CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
             options: .listenOnly, eventsOfInterest: mask, callback: { _, kind, event, _ in
                 if kind == .flagsChanged {
                     reportCommand(event)
@@ -44,7 +58,7 @@ func setCommandMonitor(_ report: (@convention(c) (Int32, Double, UInt32) -> Void
                     CGEvent.tapEnable(tap: tap, enable: true)
                 }
                 return Unmanaged.passUnretained(event)
-            }, userInfo: nil)
+            }, userInfo: nil) : nil
         if let tap, let source = CFMachPortCreateRunLoopSource(nil, tap, 0) {
             modifierTap = tap
             tapSource = source
@@ -61,4 +75,39 @@ func setCommandMonitor(_ report: (@convention(c) (Int32, Double, UInt32) -> Void
         return false
     }
     return Thread.isMainThread ? configure() : DispatchQueue.main.sync(execute: configure)
+}
+
+// macOS handles consent. Request it only from the user's button in Settings.
+@_cdecl("takt_request_command_access")
+func requestCommandAccess() {
+    DispatchQueue.main.async {
+        if !CGPreflightListenEventAccess() {
+            _ = CGRequestListenEventAccess()
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+}
+
+@_cdecl("takt_command_status")
+func commandStatus() -> Int32 {
+    func status() -> Int32 {
+        if lastAccess != CGPreflightListenEventAccess(), let callback = reportEdge { _ = setCommandMonitor(callback) }
+        guard CGPreflightListenEventAccess() else { return 0 }
+        return modifierTap.map { CGEvent.tapIsEnabled(tap: $0) } == true ? 2 : 1
+    }
+    return Thread.isMainThread ? status() : DispatchQueue.main.sync(execute: status)
+}
+
+@_cdecl("takt_focus_capture")
+func focusCapture(_ pointer: UnsafeMutableRawPointer) {
+    // Join the current full-screen Space before activating the Quick Add window.
+    let window = Unmanaged<NSWindow>.fromOpaque(pointer).takeUnretainedValue()
+    var behavior = window.collectionBehavior
+    behavior.subtract([.moveToActiveSpace, .fullScreenPrimary, .fullScreenNone, .primary, .auxiliary])
+    behavior.formUnion([.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications])
+    window.collectionBehavior = behavior
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
 }

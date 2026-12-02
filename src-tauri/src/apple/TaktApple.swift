@@ -626,8 +626,14 @@ private func scheduledRequest(_ row: Fields, scope: String, epoch: String, sound
         let clock = daily.split(separator: ":")
         guard clock.count == 2, let hour = Int(clock[0]), let minute = Int(clock[1]),
               (0..<24).contains(hour), (0..<60).contains(minute) else { throw AppleError("Invalid daily reminder time") }
-        trigger = UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: hour, minute: minute), repeats: true)
+        var parts = DateComponents(hour: hour, minute: minute)
         content.userInfo = ["scope": scope, "epoch": epoch, "view": "today", "daily": daily]
+        if let weekday = row["weekday"] as? Int {
+            // Foundation numbers Sunday first. The stored weekday follows ISO 8601 (Monday = 1).
+            parts.weekday = weekday % 7 + 1
+            content.userInfo["weekday"] = weekday
+        }
+        trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: true)
     } else {
         guard let instant = row["at"] as? Double, instant > Date().timeIntervalSince1970 else { return nil }
         var calendar = Calendar(identifier: .gregorian)
@@ -700,6 +706,7 @@ private func notifications(_ op: String, _ fields: Fields) throws -> Any {
             row["nativeId"] = item.request.identifier
             row["epoch"] = info["epoch"]
             row["daily"] = info["daily"]
+            row["weekday"] = info["weekday"]
             return row
         }
     }
@@ -720,6 +727,7 @@ private func notifications(_ op: String, _ fields: Fields) throws -> Any {
             row["id"] = info["taskId"]
             row["generation"] = info["generation"]
             row["daily"] = info["daily"]
+            row["weekday"] = info["weekday"]
             return row
         }
         let permission: String
@@ -743,14 +751,14 @@ private func notifications(_ op: String, _ fields: Fields) throws -> Any {
     let sound = fields["sound"] as? Bool ?? true
     let epoch = try value(fields, "epoch")
     let active = Set(fields["generations"] as? [String] ?? [])
-    let daily = Set(rows.compactMap { $0["daily"] as? String })
+    let boardKeys = Set(rows.filter { $0["daily"] is String }.compactMap { $0["key"] as? String })
     let delivered = fields["delivered"] as? [Fields] ?? []
     // Remove only banners from the snapshot whose observations Rust already saved.
     let stale = delivered.compactMap { row -> String? in
         guard let id = row["nativeId"] as? String, id.hasPrefix(prefix) else { return nil }
         if row["epoch"] as? String != epoch { return id }
         if let generation = row["generation"] as? String { return active.contains(generation) ? nil : id }
-        if let time = row["daily"] as? String { return daily.contains(time) ? nil : id }
+        if row["daily"] is String { return boardKeys.contains(String(id.dropFirst(prefix.count))) ? nil : id }
         return id
     }
     if !stale.isEmpty { center.removeDeliveredNotifications(withIdentifiers: stale) }

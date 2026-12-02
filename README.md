@@ -20,6 +20,12 @@ Double-tap **Command (⌘)** anywhere on your Mac to capture a task. Give it a d
 
 Quick Add accepts `Prepare report /start Monday 09:00 /due Friday 17:00 /every 2h`. The first alert fires at the planned start. Further alerts continue until completion. Click the Takt icon on the left to open the board and keep your draft.
 
+In **Settings → Shortcuts**, use **Open Input Monitoring** to grant Takt access for Double Command across apps. Quick Add preserves title text after a date and asks you to choose between alternatives.
+
+Use **Today → Already started** to see tasks whose start has passed. In **Inbox**, find tasks without a next reminder or check which upcoming signals macOS has registered for delivery after Quit. You can add a reminder to a selection, restrict an interval to work hours, or pause all reminders on one task.
+
+**Settings → Tasks → Board review** can run a weekly review with an external AI provider. Choose the provider in AI settings before enabling it. Takt queues proposals for approval and catches up on the current week after launch or wake.
+
 ## Build on your Mac
 
 Use **macOS 14 or later** with Xcode Command Line Tools (including Swift), **Rust 1.92+** and **Node.js 24+** with npm. Apple Silicon also supports the optional Bonsai runtime.

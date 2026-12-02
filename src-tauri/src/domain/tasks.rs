@@ -33,6 +33,8 @@ const COLUMNS: &[(&str, &str)] = &[
     ("reminderOffset", "reminder_offset"),
     ("reminderRules", "reminder_rules"),
     ("reminderTimes", "reminder_times"),
+    ("reminderIntervalWindow", "reminder_interval_window"),
+    ("reminderPausedUntil", "reminder_paused_until"),
     ("reminderIntervalMinutes", "reminder_interval_minutes"),
     ("order", "order"),
 ];
@@ -213,6 +215,13 @@ fn validate(input: &Value) -> Result<()> {
                     "Reminder interval must be 1 to 10080 whole minutes."
                 );
             }
+            "reminderIntervalWindow" if !v.is_null() => {
+                IntervalWindow::parse(v)?;
+            }
+            "reminderPausedUntil" if !v.is_null() => {
+                chrono::DateTime::parse_from_rfc3339(string(v)?)
+                    .map_err(|_| anyhow!("Pause until requires a date, time and UTC offset."))?;
+            }
             "reminderRules" => {
                 reminder_specs(v)?;
             }
@@ -231,10 +240,13 @@ fn validate(input: &Value) -> Result<()> {
 }
 
 fn default_offset(db: &Connection, input: &Value, before: &Value) -> Result<Option<Value>> {
-    if input["reminderRules"]
-        .as_array()
-        .is_some_and(|rules| rules.iter().any(|r| r["kind"] == "planned"))
-    {
+    let has_start_rule = |task: &Value| {
+        task["reminderRules"]
+            .as_array()
+            .is_some_and(|rules| rules.iter().any(|rule| rule["kind"] == "planned"))
+    };
+    // A task can retain a dormant rule after clearing its plan. Editing another rule preserves it.
+    if has_start_rule(input) && (!has_start_rule(before) || input.get("plannedDate").is_some()) {
         ensure!(
             input
                 .get("plannedDate")
@@ -271,6 +283,12 @@ fn default_offset(db: &Connection, input: &Value, before: &Value) -> Result<Opti
 // Snapshot writes use UPSERT to preserve rowid, attachments and child references.
 pub(super) fn store(db: &Connection, snapshot: &Value) -> Result<Value> {
     let task_id = identifier(&snapshot["id"])?;
+    if snapshot["reminderIntervalWindow"].is_object() {
+        ensure!(
+            snapshot["reminderIntervalMinutes"].is_number(),
+            "Set a reminder interval before choosing working hours."
+        );
+    }
     let mut columns = vec!["id"];
     let mut values = vec![SqlValue::Text(task_id.to_owned())];
     let mut assignments = Vec::new();
@@ -280,6 +298,17 @@ pub(super) fn store(db: &Connection, snapshot: &Value) -> Result<Value> {
         };
         let val = match v {
             _ if field == "tags" => SqlValue::Text(json!(tags(v)).to_string()),
+            _ if field == "reminderIntervalWindow" && !v.is_null() => {
+                SqlValue::Text(serde_json::to_string(&IntervalWindow::parse(v)?)?)
+            }
+            _ if field == "reminderPausedUntil" && !v.is_null() => {
+                // Native fire times use whole seconds. A fractional pause must not end early.
+                let at = chrono::DateTime::parse_from_rfc3339(string(v)?)?;
+                let second = at.timestamp() + i64::from(at.timestamp_subsec_nanos() != 0);
+                let until = chrono::DateTime::from_timestamp(second, 0)
+                    .ok_or_else(|| anyhow!("Invalid pause timestamp"))?;
+                SqlValue::Text(until.to_rfc3339_opts(SecondsFormat::Secs, true))
+            }
             _ if field == "reminderRules" => {
                 SqlValue::Text(serde_json::to_string(&reminder_specs(v)?)?)
             }
@@ -436,6 +465,26 @@ fn change(
     Ok((after, event))
 }
 
+fn edit_reminder_rule(
+    db: &Connection,
+    channel: &str,
+    arg: &Value,
+    source: Source,
+) -> Result<Value> {
+    let task = get(db, identifier(&arg["id"])?)?;
+    // Compare canonical rules under the caller's savepoint. Other reminder fields are independent.
+    let mut rules = reminder_specs(&task["reminderRules"])?;
+    let rule = reminder_specs(&json!([arg["rule"]]))?.remove(0);
+    match (rules.binary_search(&rule), channel) {
+        (Err(index), "task:add-reminder-rule") => rules.insert(index, rule),
+        (Ok(index), "task:remove-reminder-rule") => {
+            rules.remove(index);
+        }
+        _ => return Ok(task),
+    }
+    update(db, &json!({"id":task["id"], "reminderRules":rules}), source)
+}
+
 fn update(db: &Connection, arg: &Value, source: Source) -> Result<Value> {
     validate(arg)?;
     let id = identifier(&arg["id"])?;
@@ -455,6 +504,12 @@ fn update(db: &Connection, arg: &Value, source: Source) -> Result<Value> {
         .filter_map(|(key, _)| arg.get(*key).map(|v| ((*key).to_owned(), v.clone())))
         .collect();
     ensure!(!patch.is_empty(), "No values to set.");
+    // Turning off the main interval clears its dependent window in the same update.
+    if arg.get("reminderIntervalMinutes").is_some_and(Value::is_null)
+        && !patch.contains_key("reminderIntervalWindow")
+    {
+        patch.insert("reminderIntervalWindow".into(), Value::Null);
+    }
     // Editing a pinned series' anchor starts subsequent occurrences at the new wall time.
     if arg.get("recurrenceZone").is_some_and(|zone| zone != &before["recurrenceZone"])
         || (before["recurrenceZone"].is_string() &&
@@ -690,6 +745,7 @@ fn next_occurrence(task: &Value) -> Option<(Value, String)> {
         "reminderOffset",
         "reminderTimes",
         "reminderIntervalMinutes",
+        "reminderIntervalWindow",
     ] {
         if !task[field].is_null() {
             input[field] = task[field].clone();
@@ -853,7 +909,59 @@ fn selected_tasks(db: &Connection, arg: &Value) -> Result<Vec<Value>> {
     Ok(tasks.into_iter().map(hydrate).collect())
 }
 
+// Append canonical rules without replacing each task's existing reminders or their cadence.
+fn add_reminders(db: &Connection, ids: &Value, add: &Value, source: Source) -> Result<Value> {
+    let rules = reminder_specs(add)?;
+    ensure!(!rules.is_empty(), "Choose at least one reminder rule.");
+    let mut events = Vec::new();
+    for task in selected_tasks(db, ids)? {
+        ensure!(
+            !matches!(task["status"].as_str(), Some("done" | "cancelled")),
+            "Select open tasks to add reminders."
+        );
+        for rule in &rules {
+            match rule {
+                ReminderSpec::Before { .. } => ensure!(
+                    task["dueDate"].is_string(),
+                    "Set a deadline on every selected task first."
+                ),
+                ReminderSpec::Planned {} => ensure!(
+                    task["plannedDate"].is_string(),
+                    "Set a planned date on every selected task first."
+                ),
+                _ => {}
+            }
+        }
+        let mut combined = reminder_specs(&task["reminderRules"])?;
+        combined.extend_from_slice(&rules);
+        combined.sort_unstable();
+        combined.dedup();
+        let combined = json!(combined);
+        if combined != task["reminderRules"] {
+            events.push(
+                change(
+                    db,
+                    &task,
+                    &json!({"reminderRules":combined}),
+                    "update",
+                    source,
+                )?
+                .1,
+            );
+        }
+    }
+    history::push(db, source, &events)?;
+    Ok(json!({"changed":events.len()}))
+}
+
 fn bulk_change(db: &Connection, arg: &Value, source: Source) -> Result<Value> {
+    if let Some(add) = arg.get("addReminderRules") {
+        ensure!(
+            arg.get("status").is_none() && arg.get("delete").is_none(),
+            "Choose one bulk action."
+        );
+        return add_reminders(db, &arg["ids"], add, source);
+    }
     let status = match (arg.get("status"), arg.get("delete")) {
         (Some(status), None) => Some(choice(status, STATUSES)?),
         (None, Some(Value::Bool(true))) => None,
@@ -939,6 +1047,9 @@ pub(super) fn command(
             create(db, arg, source, &id())
         }
         "task:update" => update(db, arg, source),
+        "task:add-reminder-rule" | "task:remove-reminder-rule" => {
+            edit_reminder_rule(db, channel, arg, source)
+        }
         "task:bulk-change" => bulk_change(db, arg, source),
         "task:trash" => trash::list(db),
         "task:restore" => trash::restore(db, arg, source),

@@ -17,6 +17,7 @@ export type ExtractedToken = {
 };
 
 export type ParsedInput = {
+  choices?: DateChoice[];
   cleanTitle: string;
   tokens: ExtractedToken[];
 };
@@ -183,15 +184,6 @@ const TOKEN_REGEXES: { type: TokenType; regex: RegExp; extract: (match: RegExpMa
       return val ? { type: 'priority', value: val } : null;
     },
   },
-  // Keep the intended start and delivery deadline independent, including their wall clocks.
-  ...(['start', 'due'] as const).map(type => ({
-    type,
-    regex: new RegExp(`(?<=^|\\s)/${type}\\s+(.+?)(?=\\s*(?:/|#|@|!!)|$)`, 'gi'),
-    extract: (m: RegExpMatchArray, anchor?: Date, plan?: string) => {
-      const value = parseDate(m[1].trim(), anchor, type === 'due' ? plan : undefined);
-      return value ? { type, value } : null;
-    },
-  })),
   {
     type: 'interval',
     regex: /(?<=^|\s)\/every\s+(\d+)\s*(m|h|d|w)(?=\s|$)/gi,
@@ -236,21 +228,56 @@ const TOKEN_REGEXES: { type: TokenType; regex: RegExp; extract: (match: RegExpMa
   },
 ];
 
-export function extractTokens(text: string, anchor?: Date): ParsedInput {
-  const tokens: ExtractedToken[] = [];
-  let remaining = text;
-  let plan: string | undefined;
+type DateChoice = { start: number; end: number; type: 'start' | 'due'; options: string[] };
 
-  const removals: { start: number; end: number }[] = [];
+function dateSpans(text: string, anchor = new Date()) {
+  const ranges: HighlightRange[] = [];
+  const tokens: ExtractedToken[] = [];
+  const choices: DateChoice[] = [];
+  let plan: string | undefined;
+  // Resolve starts first, even when the deadline appears before the start in the title.
+  for (const type of ['start', 'due'] as const) {
+    const pattern = new RegExp(`(?<=^|\\s)/${type}\\s+(.+?)(?=\\s+(?:/|#|@|!!)|$)`, 'gi');
+    for (const match of text.matchAll(pattern)) {
+      const phrase = match[1];
+      const offset = match.index! + match[0].length - phrase.length;
+      const parser = /^[^a-zа-яё]*[а-яё]/iu.test(phrase) ? chrono.ru : chrono.en;
+      const dates = parser.parse(phrase, anchor, { forwardDate: true });
+      const first = dates[0];
+      if (!first || first.index !== 0 || first.end) { continue; }
+      const options = [first.text];
+      let end = first.text.length;
+      for (const next of dates.slice(1)) {
+        if (next.end || !/^\s*(?:(?:or|или)|,)\s*$/iu.test(phrase.slice(end, next.index))) { break; }
+        options.push(next.text);
+        end = next.index + next.text.length;
+      }
+      ranges.push({ type, start: match.index!, end: offset + end });
+      if (options.length > 1) {
+        choices.push({ type, start: offset, end: offset + end, options });
+        continue;
+      }
+      const value = parseDate(first.text, anchor, type === 'due' ? plan : undefined);
+      if (value) {
+        if (type === 'start') { plan = value; }
+        tokens.push({ type, value });
+      }
+    }
+  }
+  return { ranges, tokens, choices };
+}
+
+export function extractTokens(text: string, anchor?: Date): ParsedInput {
+  const { ranges: removals, tokens, choices } = dateSpans(text, anchor);
+  let remaining = text;
 
   for (const pattern of TOKEN_REGEXES) {
     const regex = new RegExp(pattern.regex.source, pattern.regex.flags);
     let match: RegExpExecArray | null;
     while ((match = regex.exec(remaining)) !== null) {
-      const token = pattern.extract(match, anchor, plan);
+      const token = pattern.extract(match, anchor);
       if (token) {
-        if (token.type === 'start') { plan = token.value; }
-        removals.push({ start: match.index, end: match.index + match[0].length });
+        removals.push({ type: token.type, start: match.index, end: match.index + match[0].length });
         tokens.push(token);
       }
     }
@@ -286,6 +313,7 @@ export function extractTokens(text: string, anchor?: Date): ParsedInput {
   if (lastPriority) deduped.push(lastPriority);
 
   return {
+    ...(choices.length ? { choices } : {}),
     cleanTitle: remaining.replace(/\s{2,}/g, ' ').trim(),
     tokens: deduped,
   };
@@ -298,14 +326,12 @@ export function extractTokens(text: string, anchor?: Date): ParsedInput {
  * Used by the overlay mirror to render highlighted spans.
  */
 export function highlightRanges(text: string): HighlightRange[] {
-  const ranges: HighlightRange[] = [];
+  const { ranges } = dateSpans(text);
 
   const HIGHLIGHT_PATTERNS: { type: TokenType; regex: RegExp }[] = [
     { type: 'today',    regex: /(?<=^|\s)\/today(?=\s|$)/g },
     { type: 'priority', regex: /(?<=^|\s)\/p\s+(?:high|medium|med|low|none)(?=\s|$)/gi },
     { type: 'interval', regex: /(?<=^|\s)\/every\s+\d+\s*[mhdw](?=\s|$)/gi },
-    { type: 'start',    regex: /(?<=^|\s)\/start\s+.+?(?=\s*(?:\/|#|@|!!)|$)/gi },
-    { type: 'due',      regex: /(?<=^|\s)\/due\s+.+?(?=\s*(?:\/|#|@|!!)|$)/gi },
     { type: 'tag',      regex: /(?<=^|\s)\/tag\s+\S+(?=\s|$)/gi },
     { type: 'status',   regex: /(?<=^|\s)\/status\s+\S+(?=\s|$)/gi },
     { type: 'tag',      regex: /(?<=^|\s)#[\p{L}\p{N}_][\p{L}\p{M}\p{N}_-]*(?=\s|$)/gu },

@@ -14,6 +14,10 @@ pub(super) fn due(value: &str) -> Option<DateTime<Local>> {
             .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M"))
             .ok()?
     };
+    self::wall(wall)
+}
+
+pub(super) fn wall(wall: NaiveDateTime) -> Option<DateTime<Local>> {
     // JavaScript Date picks the first repeated time and advances nonexistent times by the DST gap.
     let actual = Local
         .from_local_datetime(&wall)

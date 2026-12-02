@@ -8,9 +8,10 @@ import { cn } from '../../lib/utils';
 import { getUntask } from '../../lib/untask';
 import type { ReminderOffset } from '../../stores/taskStore';
 import { Button, Calendar, Popover, PopoverContent } from '../ui';
-import type { ReminderRule } from '../../../types/models';
+import type { IntervalWindow, ReminderRule } from '../../../types/models';
 import { ReminderRulesEditor } from '../ReminderRulesEditor';
 import { ReminderTimes } from '../ReminderTimes';
+import { ReminderPause } from '../ReminderPause';
 import { ReminderInterval } from '../ReminderInterval';
 import { formatDueDateDisplay, deadlineValue, toISODateTime, localClock, parseDueDate, parseDueTime, seriesWallClock } from './dueDate';
 
@@ -27,7 +28,10 @@ export interface TaskDueDatePickerProps {
   reminderRules?: readonly ReminderRule[];
   onRulesChange?: (rules: ReminderRule[]) => Promise<void>;
   reminderIntervalMinutes?: number | null;
-  onIntervalChange?: (minutes: number | null) => Promise<void>;
+  reminderIntervalWindow?: IntervalWindow | null;
+  reminderPausedUntil?: string | null;
+  onPauseChange?: (until: string | null) => Promise<void>;
+  onIntervalChange?: (minutes: number | null, window: IntervalWindow | null) => Promise<void>;
   onReminderTimesChange?: (times: string[]) => Promise<void>;
   recurrence?: string | null;
   recurrenceZone?: string | null;
@@ -75,6 +79,9 @@ export const TaskDueDatePicker = ({
   reminderRules = [],
   onRulesChange,
   reminderIntervalMinutes,
+  reminderIntervalWindow,
+  reminderPausedUntil,
+  onPauseChange,
   onIntervalChange,
   onReminderTimesChange,
   recurrence,
@@ -381,9 +388,11 @@ export const TaskDueDatePicker = ({
         </div>}
         {onIntervalChange && (dateKind === 'due' || dueDate) && (
           <div className="border-t border-border">
-            <ReminderInterval timing={dateKind === 'plan' ? (dueDate ? 'plan' : 'unset') : (hasPlan ? 'plan' : dueDate ? 'due' : 'unset')} value={reminderIntervalMinutes} onChange={onIntervalChange} />
+            <ReminderInterval timing={dateKind === 'plan' ? (dueDate ? 'plan' : 'unset') : (hasPlan ? 'plan' : dueDate ? 'due' : 'unset')} value={reminderIntervalMinutes} window={reminderIntervalWindow} onChange={onIntervalChange} />
           </div>
         )}
+
+        {onPauseChange && <ReminderPause until={reminderPausedUntil} onChange={onPauseChange}/>}
 
         {/* A repeat remains editable after its last date has been cleared. */}
         {onRecurrenceChange && (dueDate || recurrence) && (

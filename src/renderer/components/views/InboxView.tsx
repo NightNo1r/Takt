@@ -1,16 +1,24 @@
-import { useT } from '../../lib/i18n';
+import { getLocale, useT } from '../../lib/i18n';
 import { TaskListFilters, useListFilters, filterTasks } from './ListFilters';
 import { useCallback, useMemo, useState } from 'react';
 
 import { AnimatePresence } from 'framer-motion';
 
-import type { Task } from '../../../types/models';
+import type { ReminderCoverage } from '../../../types/ipc';
+import { useReminderCoverage } from '../../stores/reminderStatus';
+import { isTerminalStatus, type Task } from '../../../types/models';
 
 import { selectFocusedTaskId, useAppStore } from '../../stores/appStore';
 import { SectionGroup } from '../tasks/SectionGroup';
 import { TaskDetailPage } from '../tasks/TaskDetailPage';
 import { TaskList } from '../tasks/TaskList';
-import { TaskSelection } from '../tasks/TaskSelection';
+import { TaskSelection, TaskSelectionMark } from '../tasks/TaskSelection';
+
+const coverageLabels: Record<ReminderCoverage['state'], string> = {
+  missing: 'Next reminder missing from macOS', permission: 'Notification permission required',
+  unknown: 'macOS registration unknown', disabled: 'Notifications disabled in Takt',
+  noNext: 'No future signal from current rules', noRule: 'No reminder rule', registered: 'Scheduled in macOS',
+};
 
 type InboxViewProps = {
   allTasks: Task[];
@@ -29,21 +37,25 @@ export const InboxView = ({
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [filters, setFilters] = useListFilters('inbox');
-  const filtered = Boolean(filters.priority || filters.status || filters.unscheduled);
+  const scope = filters.inboxScope ?? 'inbox';
+  const coverage = useReminderCoverage();
+  const needsCoverage = scope === 'withoutNextReminder' || scope === 'coverage';
+  const filtered = Boolean(filters.priority || filters.status || scope !== 'inbox');
   // Bulk actions can select matching children while checking every child before deletion.
   const candidates = useMemo(() => filterTasks(allTasks, filters), [allTasks, filters]);
   const dragMode = filtered || filters.sort !== 'default' ? 'disabled' : 'local';
   const [focusedIndex, setFocusedIndex] = useState(0);
 
-  const inboxTasks = useMemo(
-    () =>
-      filters.unscheduled ? candidates : candidates.filter(
-        (task) =>
-          task.status === 'inbox' &&
-          task.parentId === null,
-      ),
-    [candidates, filters.unscheduled],
-  );
+  const inboxTasks = useMemo(() => candidates.filter(task => {
+    if (scope === 'inbox') { return task.status === 'inbox' && task.parentId === null; }
+    if (isTerminalStatus(task.status ?? 'inbox')) { return false; }
+    if (needsCoverage) {
+      const row = coverage?.get(task.id);
+      return !!row && (scope === 'coverage' || row.at === null);
+    }
+    return true;
+  }), [candidates, coverage, scope, needsCoverage]);
+  const label = { inbox: 'Inbox', unscheduled: 'Unscheduled', withoutNextReminder: 'Without a next reminder', coverage: 'Reminders after Quit' }[scope];
 
   const handleOpenDetail = useCallback(
     (taskId: string) => {
@@ -68,7 +80,7 @@ export const InboxView = ({
 
   return (
     <div className="h-full overflow-y-auto p-3 pb-14">
-      <TaskSelection allTasks={allTasks} subtaskCandidates={filtered ? candidates : allTasks} visibleTasks={isCollapsed ? [] : inboxTasks}>
+      <TaskSelection allTasks={allTasks} subtaskCandidates={needsCoverage ? inboxTasks : filtered ? candidates : allTasks} visibleTasks={isCollapsed && scope !== 'coverage' ? [] : inboxTasks}>
         {error ? (
           <p className="text-[11px] text-destructive">
             {error}
@@ -76,9 +88,28 @@ export const InboxView = ({
         ) : null}
 
         <TaskListFilters scope="inbox" filters={filters} onChange={setFilters} />
-        <SectionGroup
+        {needsCoverage && !coverage ? <p role="status" className="text-xs text-muted-foreground">
+          {coverage === null ? t('Could not read reminder coverage.') : t('Checking reminders…')}
+        </p> : scope === 'coverage' ? <section aria-label={t(label)}>
+          {Object.entries(coverageLabels).map(([state, heading]) => {
+            const matching = inboxTasks.filter(task => coverage?.get(task.id)?.state === state);
+            if (!matching.length) { return null; }
+            return <div key={state} className="mb-3">
+              <h3 className="mb-1 text-xs text-muted-foreground">{t(heading)} · {matching.length}</h3>
+              {matching.map(task => {
+                const at = coverage!.get(task.id)!.at;
+                return <div key={task.id} data-task-row={task.id} className="flex items-center gap-2 border-b border-border/50 py-1 text-sm">
+                  <button className="flex-1 text-left" onClick={() => handleOpenDetail(task.id)}>{task.title}</button>
+                  {at !== null && <time className="text-xs">{new Date(at * 1000).toLocaleString(getLocale())}</time>}
+                  <TaskSelectionMark task={task} />
+                </div>;
+              })}
+            </div>;
+          })}
+          {!inboxTasks.length && <p className="text-xs">{t('No tasks match these filters.')}</p>}
+        </section> : <SectionGroup
           sectionId="inbox"
-          label={filters.unscheduled ? t('Unscheduled') : t('Inbox')}
+          label={t(label)}
           count={inboxTasks.length}
           isCollapsed={isCollapsed}
           onToggle={() => setIsCollapsed((c) => !c)}
@@ -102,7 +133,7 @@ export const InboxView = ({
             onFocusedIndexChange={setFocusedIndex}
             onOpenDetail={handleOpenDetail}
           />
-        </SectionGroup>
+        </SectionGroup>}
       </TaskSelection>
     </div>
   );

@@ -833,6 +833,28 @@ fn due_and_interval_share_one_banner() {
 }
 
 #[test]
+fn check_ins_repeat_on_each_selected_weekday_at_local_times() {
+    let f = Fixture::new();
+    f.set(crate::domain::DAILY_REMINDERS, r#"["09:00","12:00"]"#);
+    f.set("notifications.board_weekdays", "[1,7]");
+    let now = dates::due("2030-04-01T10:00").unwrap().timestamp(); // Monday
+    let db = lock_db(&f.db).unwrap();
+    let plan = notification_plan(&db, now).unwrap();
+    let rows = plan["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    for (row, (key, weekday, date)) in rows.iter().zip([
+        ("weekly.1.12:00", 1, "2030-04-01T12:00"),
+        ("weekly.7.09:00", 7, "2030-04-07T09:00"),
+        ("weekly.7.12:00", 7, "2030-04-07T12:00"),
+        ("weekly.1.09:00", 1, "2030-04-08T09:00"),
+    ]) {
+        assert_eq!(row["key"], key);
+        assert_eq!(row["weekday"], weekday);
+        assert_eq!(row["at"], dates::due(date).unwrap().timestamp());
+    }
+}
+
+#[test]
 fn crowded_daily_checks_leave_room_for_an_imminent_task() {
     let f = Fixture::new();
     let at = dates::due("2040-06-05T08:01").unwrap().timestamp();
@@ -1242,4 +1264,192 @@ fn dense_occurrence_cursor() {
     ] {
         assert!(notifications::occurrences(&db, &invalid, later).is_err());
     }
+}
+
+#[test]
+fn window_pause_and_resume() {
+    let f = Fixture::new();
+    let epoch = |s: &str| dates::due(s).unwrap().timestamp();
+    let friday = epoch("2040-06-08T11:00");
+    let monday = epoch("2040-06-11T10:00");
+    let until = epoch("2040-06-11T13:00");
+    let stamp = chrono::DateTime::from_timestamp(until, 0)
+        .unwrap()
+        .to_rfc3339();
+    let window = json!({"start":"10:00","end":"18:00","weekdays":[1,2,3,4,5]});
+    let task = f.edit(
+        "task:create",
+        json!({"title":"Working hours","plannedDate":"2040-06-08T11:00",
+        "reminderIntervalMinutes":120,"reminderIntervalWindow":window,
+        "reminderRules":[{"kind":"absolute","at":"2040-06-10T09:00"}]}),
+    );
+    let id = task["id"].as_str().unwrap();
+    let signals = |now| {
+        let db = lock_db(&f.db).unwrap();
+        let page =
+            notifications::occurrences(&db, &json!({"view":"upcoming","taskId":id,"limit":8}), now)
+                .unwrap();
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["at"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(task["reminderIntervalWindow"], window);
+    assert_eq!(
+        &signals(friday - 90000)[..6],
+        &[
+            friday + 3600,
+            friday + 10800,
+            friday + 18000,
+            friday + 25200,
+            epoch("2040-06-10T09:00"),
+            monday
+        ]
+    );
+    f.edit("task:update", json!({"id":id,"reminderPausedUntil":stamp}));
+    assert_eq!(signals(friday)[0], monday + 4 * 3600);
+    {
+        let db = lock_db(&f.db).unwrap();
+        assert_eq!(notifications::history(&db, until).unwrap(), json!([]));
+        assert_eq!(
+            notifications::occurrences(&db, &json!({"view":"history","taskId":id}), until).unwrap()
+                ["items"],
+            json!([])
+        );
+        let plan = notification_plan(&db, friday).unwrap();
+        assert_eq!(plan["next"][id]["at"], monday + 4 * 3600);
+        assert!(plan["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["at"].as_i64().unwrap() >= until && r["period"].is_null()));
+        assert_eq!(
+            notifications::cloud_repeats(&db, id, friday)
+                .unwrap()
+                .first()
+                .copied(),
+            Some(monday + 4 * 3600)
+        );
+    }
+    f.edit("task:update", json!({"id":id,"reminderPausedUntil":null}));
+    assert_eq!(signals(friday)[0], friday + 3600);
+}
+
+#[test]
+fn window_skips_dst_gap_and_fold() {
+    if std::env::var("TZ").as_deref() != Ok("America/New_York") {
+        return;
+    }
+    let f = Fixture::new();
+    let task = f.edit("task:create", json!({"title":"DST",
+        "reminderRules":[{"kind":"interval","minutes":60,"window":{"start":"01:30","end":"03:30","weekdays":[7]}}]}));
+    let epoch = |s: &str| dates::due(s).unwrap().timestamp();
+    for (day, instants) in [
+        ("2027-03-14", vec!["06:30", "07:30"]),
+        ("2027-11-07", vec!["05:30", "07:30", "08:30"]),
+    ] {
+        let start = epoch(&format!("{day}T00:00"));
+        let end = epoch(&format!("{day}T23:59"));
+        let db = lock_db(&f.db).unwrap();
+        let signals =
+            notifications::occurrences(&db, &json!({"view":"upcoming","taskId":task["id"]}), start)
+                .unwrap();
+        let times: Vec<_> = signals["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["at"].as_i64().unwrap())
+            .take_while(|at| *at <= end)
+            .collect();
+        assert_eq!(
+            times,
+            instants
+                .iter()
+                .map(|clock| epoch(&format!("{day}T{clock}:00Z")))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn pause_preserves_cloud_rules() {
+    let f = Fixture::new();
+    let fixed = json!({"kind":"absolute","at":"2040-06-10T09:00:00Z"});
+    let task = f.edit(
+        "task:create",
+        json!({"title":"Phone pause","dueDate":"2040-06-11T10:00:00Z",
+        "reminderOffset":"1h","reminderRules":[fixed]}),
+    );
+    let id = &task["id"];
+    f.sync();
+    f.edit(
+        "task:update",
+        json!({"id":id,"reminderPausedUntil":"2040-06-12T00:00:00Z"}),
+    );
+    f.sync();
+    assert_eq!(f.store.rows.borrow()["device-1"]["alarms"], json!([]));
+    let later = json!({"epoch":dates::due("2040-06-15T00:00:00Z").unwrap().timestamp()});
+    f.store.rows.borrow_mut().get_mut("device-1").unwrap()["alarms"] = json!([later]);
+    f.sync();
+    let paused = f.edit("task:get", id.clone());
+    assert_eq!(paused["reminderOffset"], "1h");
+    assert!(paused["reminderRules"].as_array().unwrap().contains(&fixed));
+    f.edit("task:update", json!({"id":id,"reminderPausedUntil":null}));
+    f.sync();
+    assert_eq!(
+        f.store.rows.borrow()["device-1"]["alarms"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn pause_keeps_undated_phase() {
+    let f = Fixture::new();
+    let task = f.edit(
+        "task:create",
+        json!({"title":"Phase","reminderIntervalMinutes":120}),
+    );
+    let id = &task["id"];
+    let now = chrono::Utc::now().timestamp();
+    let step = 120 * 60;
+    let origin = now - step + 3500;
+    lock_db(&f.db)
+        .unwrap()
+        .execute(
+            "UPDATE reminder_rules SET started=? WHERE task_id=?",
+            rusqlite::params![origin, id.as_str()],
+        )
+        .unwrap();
+    let until = chrono::DateTime::from_timestamp(now + 2 * step, 0)
+        .unwrap()
+        .to_rfc3339();
+    f.edit("task:update", json!({"id":id,"reminderPausedUntil":until}));
+    let next = |clock| {
+        notification_plan(&lock_db(&f.db).unwrap(), clock).unwrap()["next"][id.as_str().unwrap()]
+            ["at"]
+            .as_i64()
+            .unwrap()
+    };
+    assert_eq!(next(now), origin + 3 * step);
+    f.edit("task:update", json!({"id":id,"reminderPausedUntil":null}));
+    assert_eq!(next(now), origin + step);
+}
+
+#[test]
+fn window_keeps_weekly_banner() {
+    let f = Fixture::new();
+    let task = f.edit("task:create", json!({
+        "title":"Mixed", "plannedDate":"2040-06-04T10:00", "reminderIntervalMinutes":10,
+        "reminderRules":[{"kind":"interval","minutes":10,"window":{"start":"10:00","end":"18:00","weekdays":[1,2,3,4,5]}},
+            {"kind":"weekly","weekdays":[7],"time":"09:23"}]
+    }));
+    let now = dates::due("2040-06-04T09:59").unwrap().timestamp();
+    let sunday = dates::due("2040-06-10T09:23").unwrap().timestamp();
+    let plan = notification_plan(&lock_db(&f.db).unwrap(), now).unwrap();
+    assert!(plan["rows"].as_array().unwrap().iter().any(|r| r["id"] == task["id"] && r["at"] == sunday));
 }

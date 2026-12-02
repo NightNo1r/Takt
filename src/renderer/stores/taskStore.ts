@@ -27,6 +27,8 @@ export type TaskCreateInput = {
   reminderTimes?: string[];
   reminderRules?: Task['reminderRules'];
   reminderIntervalMinutes?: number | null;
+  reminderIntervalWindow?: Task['reminderIntervalWindow'];
+  reminderPausedUntil?: string | null;
   // TODO(untask-task-ux): Transitional backend-only fields; do not add new primary UI controls.
   dueType?: Task['dueType'];
   order?: number;
@@ -49,6 +51,8 @@ export type TaskUpdateInput = {
   reminderTimes?: string[];
   reminderRules?: Task['reminderRules'];
   reminderIntervalMinutes?: number | null;
+  reminderIntervalWindow?: Task['reminderIntervalWindow'];
+  reminderPausedUntil?: string | null;
   // TODO(untask-task-ux): Transitional backend-only fields; do not add new primary UI controls.
   dueType?: Task['dueType'];
   order?: number;
@@ -286,7 +290,8 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     if (count === 0) { return; }
     invalidateTagSuggestionsCache();
     const verb = 'delete' in operation ? 'deleted' : 'moved';
-    showUndoToastAndRefresh(t(`{count} ${count === 1 ? 'task' : 'tasks'} ${verb}`, { count }), get().refreshTasks);
+    const label = 'addReminderRules' in operation ? 'Reminders added to {count} tasks' : `{count} ${count === 1 ? 'task' : 'tasks'} ${verb}`;
+    showUndoToastAndRefresh(t(label, { count }), get().refreshTasks);
   },
 
   // ── Create (optimistic) ─────────────────────────────────
@@ -318,6 +323,8 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
       reminderTimes: input.reminderTimes ?? [],
       reminderRules: input.reminderRules ?? [],
       reminderIntervalMinutes: input.reminderIntervalMinutes ?? null,
+      reminderIntervalWindow: input.reminderIntervalWindow ?? null,
+      reminderPausedUntil: input.reminderPausedUntil ?? null,
       order: nextOrder,
       createdAt: new Date().toISOString(),
       completedAt: null,

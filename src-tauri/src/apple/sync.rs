@@ -131,11 +131,11 @@ fn sql_json<T: serde::de::DeserializeOwned>(
 
 fn get_task(db: &Connection, id: &str) -> Result<Option<Task>> {
     Ok(db.query_row("SELECT id,title,body,due_date,coalesce(status,'inbox'),coalesce(priority,'none'),
-        coalesce(today,0),coalesce((SELECT id FROM task_events WHERE task_id=tasks.id ORDER BY created_at DESC,rowid DESC LIMIT 1),''),reminder_offset,reminder_times,reminder_rules
+        coalesce(today,0),coalesce((SELECT id FROM task_events WHERE task_id=tasks.id ORDER BY created_at DESC,rowid DESC LIMIT 1),''),reminder_offset,reminder_times,reminder_rules,unixepoch(reminder_paused_until)
         FROM tasks WHERE id=?1 AND deleted_at IS NULL", [id], |r| {
         Ok(Task {id:r.get(0)?,title:r.get(1)?,body:r.get(2)?,due:r.get(3)?,
                  status:r.get(4)?,priority:r.get(5)?,today:r.get(6)?,revision:r.get(7)?, schedule:Schedule{
-                     offset:r.get(8)?,times:sql_json(r,9)?,rules:sql_json(r,10)?}})
+                     offset:r.get(8)?,times:sql_json(r,9)?,rules:sql_json(r,10)?,paused_until:r.get(11)?}})
     }).optional()?)
 }
 
@@ -229,6 +229,10 @@ pub(super) fn select_list(
     ensure!(
         requested.is_none_or(|selected| selected == source_id),
         "Reminders returned a different account"
+    );
+    ensure!(
+        action != ListAction::Resume || id == cached,
+        "The linked reminders list changed. Reconnect in Settings."
     );
     if cached != id || source != source_id || title != source_title {
         let mut db = lock_db(db)?;
@@ -430,6 +434,12 @@ fn reconcile_task(
     // Generated alarms stay separate from editable one-off alarms across syncs and restarts.
     let prior = base.as_ref().map(|b| &b.rolling).unwrap_or(&mirror.rolling);
     let mut alarms = reminder.alarms.clone();
+    let effective_due = if send {
+        task.due.as_deref()
+    } else {
+        reminder.pulled_due(&task)
+    };
+    alarms.retain(|a| task.schedule.allowed(a, effective_due));
     alarms.retain(|a| {
         !prior.contains(a)
             || base.as_ref().is_some_and(|b| b.fixed.contains(a))

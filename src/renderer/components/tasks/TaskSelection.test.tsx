@@ -76,6 +76,15 @@ it('keeps bulk selection visible, commits one confirmed request and preserves se
     await click(button('Select tasks'));
     await act(() => { row('Parent').click(); row('Other').click(); });
     expect(host.querySelectorAll('[aria-checked="true"]')).toHaveLength(2);
+    await click(button('Add reminders'));
+    expect(button('Apply reminders').disabled).toBe(true);
+    await click(button('Add rule'));
+    await click(button('Apply reminders'));
+    expect(bulkChange).toHaveBeenLastCalledWith({
+      ids: ['Parent', 'Other'], addReminderRules: [{ kind: 'daily', time: '09:00' }],
+    });
+    await click(button('Select tasks'));
+    await act(() => { row('Parent').click(); row('Other').click(); });
     await render([parent], [parent, old]);
     expect(row('Child')).toBeNull();
     await click(button('Delete'));

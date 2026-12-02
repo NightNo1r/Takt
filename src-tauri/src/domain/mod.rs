@@ -1,5 +1,6 @@
 //! SQLite domain shared by the desktop commands and assistant tools.
 pub(crate) mod capture_sources;
+pub(crate) mod board_schedule;
 mod companion;
 pub(crate) use companion::{dispatch as dispatch_cli, UserActionGroup};
 mod context;
@@ -10,7 +11,7 @@ mod notes;
 pub(crate) use notes::{markdown as block_markdown, title as note_title};
 mod recurrence;
 mod reminder_specs;
-pub(crate) use reminder_specs::{reminder_specs, ReminderSpec};
+pub(crate) use reminder_specs::{reminder_specs, IntervalWindow, ReminderSpec};
 mod search;
 mod settings;
 mod task_query;
@@ -114,7 +115,7 @@ fn row_json(row: &Row<'_>) -> rusqlite::Result<Value> {
             }
             ValueRef::Integer(n) => json!(n),
             ValueRef::Real(n) => json!(n),
-            ValueRef::Text(s) if matches!(name, "reminder_times" | "reminder_rules") => {
+            ValueRef::Text(s) if matches!(name, "reminder_times" | "reminder_rules" | "reminder_interval_window") => {
                 serde_json::from_slice(s).map_err(|e| {
                     rusqlite::Error::FromSqlConversionFailure(
                         i,

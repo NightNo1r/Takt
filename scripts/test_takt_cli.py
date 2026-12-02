@@ -21,6 +21,28 @@ def request(argv, now):
 
 
 class ScheduleTest(unittest.TestCase):
+    def test_schedule_rules_and_integrations(self):
+        now = dt.datetime.now(ZoneInfo("UTC"))
+        rule = '{"kind":"planned"}'
+        for argv, channel, payload in [
+            (["reminder", "schedule"], "cli:board-schedule", []),
+            (["reminder", "schedule", "--days", "fri,mon", "--time", "12:30", "--time", "09:00"],
+             "cli:set-board-schedule", [{"weekdays":[1,5], "times":["12:30","09:00"]}]),
+            (["reminder", "schedule", "--days", "none"], "cli:set-board-schedule", [{"weekdays":[]}]),
+            (["reminder", "schedule", "--clear-times"], "cli:set-board-schedule", [{"times":[]}]),
+            (["reminder", "add-rule", "task", rule, "--if-revision", "rev", "--request-id", "key"],
+             "task:add-reminder-rule", [{"id":"task","rule":{"kind":"planned"},"ifRevision":"rev"}]),
+            (["reminder", "remove-rule", "task", rule],
+             "task:remove-reminder-rule", [{"id":"task","rule":{"kind":"planned"}}]),
+            (["sync", "on", "calendar", "--source", "cloud"], "cli:sync-on", [{"service":"calendar","sourceId":"cloud"}]),
+            (["sync", "off", "reminders"], "cli:sync-off", [{"service":"reminders"}]),
+            (["sync", "sources", "calendar"], "cli:sync-sources", [{"service":"calendar"}]),
+        ]:
+            with self.subTest(argv=argv):
+                args = cli["parse_args"](argv)
+                self.assertEqual(args.channel, channel)
+                self.assertEqual(cli["request_args"](args, now), payload)
+
     def test_sync_and_unscheduled(self):
         now = dt.datetime.now(NY)
         cases = [
@@ -28,6 +50,10 @@ class ScheduleTest(unittest.TestCase):
             (["sync", "status", "reminders"], "cli:sync-status", [{"service":"reminders"}]),
             (["sync", "now", "calendar"], "calendar:sync", []),
             (["sync", "now", "reminders"], "reminders:force-sync", []),
+            (["task", "list", "--started", "--without-next-reminder"], "task:list", [{"started":True, "withoutNextReminder":True}]),
+            (["task", "remind", "first", "second", "--remind-every", "2h"], "task:bulk-change",
+             [{"ids":["first","second"], "addReminderRules":[{"kind":"interval","minutes":120}]}]),
+            (["reminder", "coverage"], "notifications:coverage", []),
             (["task", "list", "--unscheduled"], "task:list", [{"unscheduled":True}]),
         ]
         for argv, channel, payload in cases:
@@ -70,6 +96,21 @@ class ScheduleTest(unittest.TestCase):
         self.assertEqual(fields["dueDate"][:16], "2027-03-28T09:00")
         self.assertEqual(request(["task", "update", "id", "--clear-tz"], now),
                          [{"id":"id", "recurrenceZone":None}])
+
+    def test_working_hours_and_pause(self):
+        now = dt.datetime(2027, 3, 10, tzinfo=NY)
+        fields, = request(["task", "add", "Report", "--remind-every", "2h",
+                           "--remind-window", "10:00-18:00", "--remind-days", "weekdays",
+                           "--pause-until", "2027-03-16T13:15"], now)
+        self.assertEqual(fields["reminderIntervalWindow"], {"start":"10:00","end":"18:00","weekdays":[1,2,3,4,5]})
+        self.assertEqual(fields["reminderPausedUntil"], "2027-03-16T13:15:00-04:00")
+        self.assertEqual(request(["task", "update", "id", "--resume-reminders", "--clear-window"], now),
+                         [{"id":"id","reminderPausedUntil":None,"reminderIntervalWindow":None}])
+        for flags in [["--remind-days", "mon"], ["--remind-window", "18:00-10:00"],
+                      ["--remind-window", "10:00-18:00", "--remind-days", "moonday"],
+                      ["--pause-until", "2027-03-14T02:30"]]:
+            with self.subTest(flags=flags), self.assertRaises(ValueError):
+                request(["task", "update", "id", *flags], now)
 
     def test_interval_without_deadline(self):
         now = dt.datetime(2026, 12, 2, tzinfo=NY)

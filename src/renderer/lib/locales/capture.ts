@@ -1,5 +1,6 @@
 // Capture, chat, notes and editor interface strings.
 export default {
+  'Choose a date': 'Выберите дату',
   "Token suggestions": "Подсказки команд",
   "Create": "Создать",
   "Quick add task": "Быстро добавить задачу",
