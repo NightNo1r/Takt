@@ -46,7 +46,7 @@ jobs:
   build:
     needs: version
     if: needs.version.outputs.publish == 'true'
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 90
     env:
       MACOSX_DEPLOYMENT_TARGET: '14.0'
@@ -79,7 +79,8 @@ jobs:
           ditto -x -k release/Takt-macOS-universal.zip "$RUNNER_TEMP/unpacked"
           app="$RUNNER_TEMP/unpacked/Takt.app"
           codesign --verify --deep --strict --all-architectures "$app"
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/takt"
+          lipo -verify_arch arm64 "$app/Contents/MacOS/takt"
+          lipo -verify_arch x86_64 "$app/Contents/MacOS/takt"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "${TAG#v}"
           test -x "$app/Contents/Resources/cli/install-cli.py"
           test -s "$app/Contents/Resources/skills/takt-cli/SKILL.md"
