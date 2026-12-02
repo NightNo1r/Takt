@@ -100,14 +100,31 @@ func commandStatus() -> Int32 {
     return Thread.isMainThread ? status() : DispatchQueue.main.sync(execute: status)
 }
 
+// Quick Add temporarily takes keyboard focus from the app that invoked it.
+private var captureOrigin: NSRunningApplication?
+
 @_cdecl("takt_focus_capture")
 func focusCapture(_ pointer: UnsafeMutableRawPointer) {
     // Join the current full-screen Space before activating the Quick Add window.
     let window = Unmanaged<NSWindow>.fromOpaque(pointer).takeUnretainedValue()
+    let front = NSWorkspace.shared.frontmostApplication
+    captureOrigin = front?.processIdentifier == NSRunningApplication.current.processIdentifier ? nil : front
     var behavior = window.collectionBehavior
     behavior.subtract([.moveToActiveSpace, .fullScreenPrimary, .fullScreenNone, .primary, .auxiliary])
     behavior.formUnion([.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications])
     window.collectionBehavior = behavior
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
+}
+
+@_cdecl("takt_dismiss_capture")
+func dismissCapture(_ pointer: UnsafeMutableRawPointer) {
+    let window = Unmanaged<NSWindow>.fromOpaque(pointer).takeUnretainedValue()
+    defer { captureOrigin = nil }
+    // A click into another window has already chosen a destination for keyboard focus.
+    if window.isKeyWindow, NSApp.isActive, let origin = captureOrigin, !origin.isTerminated {
+        NSApp.yieldActivation(to: origin)
+        _ = origin.activate(from: .current, options: [])
+    }
+    window.orderOut(nil)
 }

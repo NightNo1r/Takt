@@ -22,6 +22,8 @@ Quick Add accepts `Prepare report /start Monday 09:00 /due Friday 17:00 /every 2
 
 In **Settings → Shortcuts**, use **Open Input Monitoring** to grant Takt access for Double Command across apps. Quick Add preserves title text after a date and asks you to choose between alternatives.
 
+Esc closes Quick Add and returns focus to the app you were using. A local ad-hoc build can change its signature after an update. If Input Monitoring shows Takt enabled while `takt doctor` reports `shortcuts.inputMonitoring: false`, remove Takt from that list, add the installed copy of Takt.app, and reopen it.
+
 Use **Today → Already started** to see tasks whose start has passed. In **Inbox**, find tasks without a next reminder or check which upcoming signals macOS has registered for delivery after Quit. You can add a reminder to a selection, restrict an interval to work hours, or pause all reminders on one task.
 
 **Settings → Tasks → Board review** can run a weekly review with an external AI provider. Choose the provider in AI settings before enabling it. Takt queues proposals for approval and catches up on the current week after launch or wake.

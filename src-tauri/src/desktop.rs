@@ -74,13 +74,49 @@ fn quick_payload(app: &AppHandle) -> Value {
     json!({"text":"","source":"empty","theme":theme})
 }
 
+#[derive(Clone, Copy)]
+enum CaptureFocus {
+    Open,
+    Dismiss,
+}
+
+fn capture_focus(win: &WebviewWindow, action: CaptureFocus) -> Result<()> {
+    // Update the AppKit window and its activation owner together on the main thread.
+    #[cfg(target_os = "macos")]
+    {
+        let capture = win.clone();
+        win.run_on_main_thread(move || {
+            unsafe extern "C" {
+                fn takt_focus_capture(window: *mut std::ffi::c_void);
+                fn takt_dismiss_capture(window: *mut std::ffi::c_void);
+            }
+            if let Ok(window) = capture.ns_window() {
+                unsafe {
+                    match action {
+                        CaptureFocus::Open => takt_focus_capture(window),
+                        CaptureFocus::Dismiss => takt_dismiss_capture(window),
+                    }
+                }
+            }
+        })?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    match action {
+        CaptureFocus::Open => {
+            win.show()?;
+            win.set_focus()?;
+        }
+        CaptureFocus::Dismiss => win.hide()?,
+    }
+    Ok(())
+}
+
 fn quick(app: &AppHandle) -> Result<()> {
     let win = app
         .get_webview_window(QUICK)
         .context("Quick Add unavailable")?;
     if win.is_visible()? && win.is_focused()? {
-        win.hide()?;
-        return Ok(());
+        return capture_focus(&win, CaptureFocus::Dismiss);
     }
     let cursor = app.cursor_position()?;
     if let Some(monitor) = app.monitor_from_point(cursor.x, cursor.y)? {
@@ -91,23 +127,7 @@ fn quick(app: &AppHandle) -> Result<()> {
             area.position.y + (area.size.height / 5) as i32,
         ))?;
     }
-    #[cfg(target_os = "macos")]
-    {
-        let capture = win.clone();
-        win.run_on_main_thread(move || {
-            unsafe extern "C" {
-                fn takt_focus_capture(window: *mut std::ffi::c_void);
-            }
-            if let Ok(window) = capture.ns_window() {
-                unsafe { takt_focus_capture(window) };
-            }
-        })?;
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        win.show()?;
-        win.set_focus()?;
-    }
+    capture_focus(&win, CaptureFocus::Open)?;
     if *app.state::<Desktop>().quick_ready.lock().unwrap() {
         win.emit("quick-add:payload", quick_payload(app))?;
     }
@@ -518,7 +538,8 @@ pub async fn dispatch(win: &WebviewWindow, channel: &str, args: &[Value]) -> Res
     let state = app.state::<Desktop>();
     let first = args.first().unwrap_or(&Value::Null);
     match channel {
-        "app:request-hide" | "app:escape-layer-exit" | "quick-add:hide" => win.hide()?,
+        "app:request-hide" | "app:escape-layer-exit" => win.hide()?,
+        "quick-add:hide" => capture_focus(win, CaptureFocus::Dismiss)?,
         "quick-add:ready" => {
             *state.quick_ready.lock().unwrap() = true;
             if win.is_visible()? {

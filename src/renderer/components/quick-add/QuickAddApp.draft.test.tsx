@@ -32,6 +32,8 @@ it('restores manual entry after Escape and restart and transfers its original ti
     expect(input.value).toBe('Позвонить завтра');
     vi.setSystemTime(new Date(2026, 11, 2, 0, 5));
     await act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(api.hide).toHaveBeenCalledOnce();
+    expect(api.openMain).toHaveBeenCalledTimes(1); // Only the earlier icon click opens the board.
     await act(() => root.unmount());
     root = createRoot(el);
     await act(() => root.render(<QuickAddApp />));
@@ -62,5 +64,7 @@ it('requires choosing an ambiguous date and saves the rest of the title', async 
     await act(() => el.querySelectorAll<HTMLButtonElement>('[role="group"] button')[1].click());
     await act(enter);
     expect(api.createTask).toHaveBeenCalledWith(expect.objectContaining({title:'Отчёт для клиента',dueDate:'2026-12-04'}));
+    expect(api.navigateToTask).toHaveBeenCalledWith('new');
+    expect(api.hide).not.toHaveBeenCalled();
   } finally { await act(() => root.unmount()); localStorage.clear(); vi.unstubAllGlobals(); }
 });

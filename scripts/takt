@@ -656,7 +656,11 @@ def connect(root):
                 # The desktop must see the same absolute profile and Mac clock as this CLI.
                 env = dict(os.environ, TAKT_PROFILE_DIR=str(root))
                 env.pop("TZ", None)
-                child = subprocess.Popen([executable(), "--cli-background"], stdin=subprocess.DEVNULL,
+                # Launch Services assigns privacy permissions to Takt when an external agent starts it.
+                bundle = executable().parents[2]
+                command = ["/usr/bin/open", "-g", "-a", str(bundle), "--env",
+                           f"TAKT_PROFILE_DIR={root}", "--args", "--cli-background"]
+                child = subprocess.Popen(command, stdin=subprocess.DEVNULL,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                          start_new_session=True, env=env)
             if child is not None and child.poll() not in (None, 0):

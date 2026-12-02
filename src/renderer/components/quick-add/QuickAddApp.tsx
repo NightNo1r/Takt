@@ -302,12 +302,12 @@ export function QuickAddApp() {
         tags: finalMeta.tags,
       }) as { id: string } | null;
 
+      reset();
       if (result?.id) {
         window.quickAdd.navigateToTask(result.id);
+      } else {
+        window.quickAdd.hide();
       }
-
-      reset();
-      window.quickAdd.hide();
     } catch {
       setError(true);
       setSubmitting(false);

@@ -256,6 +256,22 @@ class ScheduleTest(unittest.TestCase):
 
 
 class TransportTest(unittest.TestCase):
+    def test_cold_start_uses_app_permissions(self):
+        # A direct child process inherits the terminal's TCC attribution on macOS.
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            bundle = root / "With spaces" / "Takt.app"
+            ready = object()
+            namespace = cli["connect"].__globals__
+            probe = MagicMock(side_effect=[None, None, ready])
+            with patch.dict(namespace, try_connect=probe, executable=lambda: bundle / "Contents/MacOS/takt"), patch.object(namespace["subprocess"], "Popen") as launch:
+                launch.return_value.poll.return_value = 0
+                self.assertIs(cli["connect"](root), ready)
+            command, = launch.call_args.args
+            self.assertEqual(list(map(str, command)), ["/usr/bin/open", "-g", "-a", str(bundle),
+                                                        "--env", f"TAKT_PROFILE_DIR={root}", "--args", "--cli-background"])
+            self.assertNotIn("TZ", launch.call_args.kwargs["env"])
+
     def test_waits_for_current_owner(self):
         # A GUI that already holds the profile lock can still be building its windows.
         with tempfile.TemporaryDirectory() as name:
