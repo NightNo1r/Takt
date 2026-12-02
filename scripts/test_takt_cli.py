@@ -35,6 +35,17 @@ class ScheduleTest(unittest.TestCase):
                 args = cli["parse_args"](argv)
                 self.assertEqual((args.channel, cli["request_args"](args, now)), (channel, payload))
 
+    def test_planned_start_and_batch_preview(self):
+        now = dt.datetime(2026, 12, 2, 14, tzinfo=NY)
+        fields, = request(["task", "add", "Report", "--plan", "tomorrow", "--plan-at", "09:00",
+                           "--due", "2026-12-11", "--at", "17:00", "--remind-every", "2h", "--remind-on-start"], now)
+        self.assertEqual(fields, {"title":"Report", "plannedDate":"2026-12-03T09:00",
+            "dueDate":"2026-12-11T17:00", "reminderIntervalMinutes":120, "reminderRules":[{"kind":"planned"}]})
+        args = cli["parse_args"](["task", "batch", "--dry-run"])
+        with patch("sys.stdin", io.StringIO('[{"op":"add","title":"Report"}]')):
+            self.assertEqual((args.channel, cli["request_args"](args, now)),
+                             ("cli:batch-preview", [[{"op":"add","title":"Report"}]]))
+
     def test_tomorrow_reminders(self):
         now = dt.datetime(2026, 12, 31, 23, 45, tzinfo=NY)
         fields, = request(["task", "add", "--due", "tomorrow", "--at", "07:45",

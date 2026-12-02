@@ -231,6 +231,18 @@ fn validate(input: &Value) -> Result<()> {
 }
 
 fn default_offset(db: &Connection, input: &Value, before: &Value) -> Result<Option<Value>> {
+    if input["reminderRules"]
+        .as_array()
+        .is_some_and(|rules| rules.iter().any(|r| r["kind"] == "planned"))
+    {
+        ensure!(
+            input
+                .get("plannedDate")
+                .unwrap_or(&before["plannedDate"])
+                .is_string(),
+            "Set a planned date before adding a start reminder."
+        );
+    }
     // Explicit reminder hours need an effective due date, including during partial updates.
     let due = input.get("dueDate").unwrap_or(&before["dueDate"]);
     let has_due = due.as_str().is_some_and(|s| !s.is_empty());

@@ -39,7 +39,7 @@ export function CaptureOptions({ row, edit }: { row: CaptureRow; edit: (patch: P
       </select></label>
       <label>{t("Task recurrence")} <input className={FIELD} placeholder={t("e.g. every 2 weeks")} value={row.recurrence ?? ''} onChange={e => edit({ recurrence: e.target.value })} /></label>
       <label>{t("Alerts on due day")} <input className={FIELD} placeholder="09:00, 18:00" value={row.reminderTimes ?? ''} onChange={e => edit({ reminderTimes: e.target.value })} /></label>
-      <ReminderRulesEditor rules={row.reminderRules ?? []} hasDue={Boolean(row.date) || operation === 'update'} onChange={reminderRules => edit({ reminderRules })} />
+      <ReminderRulesEditor rules={row.reminderRules ?? []} hasPlan={Boolean(row.planDate) || operation === 'update'} hasDue={Boolean(row.date) || operation === 'update'} onChange={reminderRules => edit({ reminderRules })} />
       <label>{t("Action")} <select className={FIELD} value={operation}
         onChange={e => edit({ operation: e.target.value as CaptureAction, target: null })}>
         <option value="create">{t("Create task")}</option><option value="update">{t("Update existing task")}</option><option value="subtask">{t("Create subtask")}</option>

@@ -219,7 +219,7 @@ describe('highlightRanges', () => {
 describe('getSuggestions', () => {
   it('returns all commands for bare /', () => {
     const r = getSuggestions({ type: 'slash', partial: '' });
-    expect(r.length).toBe(5); // tag, status, p, due, today
+    expect(r.map(item => item.value)).toEqual(expect.arrayContaining(['/start', '/every', '/due', '/today']));
     expect(r.every((item) => item.type === 'slash')).toBe(true);
   });
   it('returns tag suggestions for #', () => {
@@ -265,4 +265,13 @@ describe('parseDate', () => {
 it('resolves a restored manual deadline from the saved input day', () => {
   const parsed = extractTokens('Отчёт /due завтра', new Date(2026, 11, 1, 23, 55));
   expect(parsed.tokens).toContainEqual({ type: 'due', value: '2026-12-02' });
+});
+
+it('preserves both clocks and an independent reminder interval in one quick add', () => {
+  const result = extractTokens('Отчёт /due friday at 17:00 /start в понедельник в 09:00 /every 2h', new Date(2026, 11, 2, 14));
+  expect(result.cleanTitle).toBe('Отчёт');
+  expect(result.tokens).toEqual(expect.arrayContaining([
+    { type: 'start', value: '2026-12-07T09:00' }, { type: 'due', value: '2026-12-11T17:00' },
+    { type: 'interval', value: '120' },
+  ]));
 });

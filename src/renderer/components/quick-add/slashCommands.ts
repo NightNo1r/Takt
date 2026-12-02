@@ -1,9 +1,10 @@
+import { localClock, toISODateTime } from '../tasks/dueDate';
 import { t } from '../../lib/i18n';
 import * as chrono from 'chrono-node';
 
 // ─── Types ────────────────────────────────────────────────
 
-export type TokenType = 'tag' | 'status' | 'priority' | 'due' | 'today';
+export type TokenType = 'tag' | 'status' | 'priority' | 'due' | 'start' | 'interval' | 'today';
 
 export type DetectedToken = {
   type: TokenType | 'slash';  // 'slash' = user typed / for the command menu
@@ -56,6 +57,8 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
   { type: 'status',   trigger: '/status', label: 'Status',   shorthand: '@',  hasValue: true },
   { type: 'priority', trigger: '/p',      label: 'Priority', shorthand: '!!', hasValue: true, options: ['high', 'medium', 'low'] },
   { type: 'due',      trigger: '/due',    label: 'Due date',                  hasValue: true },
+  { type: 'start',    trigger: '/start', label: 'Planned start', hasValue: true },
+  { type: 'interval', trigger: '/every', label: 'Remind until done', hasValue: true, options: ['30m', '2h', '1d', '1w'] },
   { type: 'today',    trigger: '/today',  label: 'Today',                     hasValue: false },
 ];
 
@@ -96,15 +99,23 @@ function normalizePriority(val: string): string | null {
 
 // ─── Date parsing ─────────────────────────────────────────
 
-export function parseDate(input: string, anchor = new Date()): string | null {
+// A bare weekday deadline can follow a future start. Explicit dates stay anchored to input time.
+export function parseQuickDates(input: string, anchor: Date, plan?: string) {
   const parser = /[а-яё]/iu.test(input) ? chrono.ru : chrono.en;
-  const results = parser.parse(input, anchor, { forwardDate: true });
-  if (results.length === 0) return null;
-  const d = results[0].start.date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  const dates = parser.parse(input, anchor, { forwardDate: true });
+  const result = dates[0];
+  if (!plan || !result?.start.isCertain('weekday') || result.start.isCertain('day') ||
+      /this|last|next|эту|этот|этой|прошл|следующ/iu.test(input)) { return dates; }
+  const planDay = plan.slice(0, 10);
+  if (toISODateTime(result.start.date()) >= planDay) { return dates; }
+  return parser.parse(input, new Date(planDay + 'T00:00'), { forwardDate: true });
+}
+
+export function parseDate(input: string, anchor = new Date(), plan?: string): string | null {
+  const result = parseQuickDates(input, anchor, plan)[0];
+  if (!result) { return null; }
+  const d = result.start.date();
+  return toISODateTime(d, result.start.isCertain('hour') ? localClock(d) : null);
 }
 
 // ─── Detection (for popover while typing) ─────────────────
@@ -156,7 +167,7 @@ export function detectToken(text: string, cursorPos: number): DetectedToken | nu
 
 // ─── Extraction (on submit) ──────────────────────────────
 
-const TOKEN_REGEXES: { type: TokenType; regex: RegExp; extract: (match: RegExpMatchArray, anchor?: Date) => ExtractedToken | null }[] = [
+const TOKEN_REGEXES: { type: TokenType; regex: RegExp; extract: (match: RegExpMatchArray, anchor?: Date, plan?: string) => ExtractedToken | null }[] = [
   // /today
   {
     type: 'today',
@@ -172,13 +183,22 @@ const TOKEN_REGEXES: { type: TokenType; regex: RegExp; extract: (match: RegExpMa
       return val ? { type: 'priority', value: val } : null;
     },
   },
-  // /due <date text> — captures until next token trigger or end
+  // Keep the intended start and delivery deadline independent, including their wall clocks.
+  ...(['start', 'due'] as const).map(type => ({
+    type,
+    regex: new RegExp(`(?<=^|\\s)/${type}\\s+(.+?)(?=\\s*(?:/|#|@|!!)|$)`, 'gi'),
+    extract: (m: RegExpMatchArray, anchor?: Date, plan?: string) => {
+      const value = parseDate(m[1].trim(), anchor, type === 'due' ? plan : undefined);
+      return value ? { type, value } : null;
+    },
+  })),
   {
-    type: 'due',
-    regex: /(?<=^|\s)\/due\s+(.+?)(?=\s*(?:\/|#|@|!!)|$)/gi,
-    extract: (m, anchor) => {
-      const parsed = parseDate(m[1].trim(), anchor);
-      return parsed ? { type: 'due', value: parsed } : null;
+    type: 'interval',
+    regex: /(?<=^|\s)\/every\s+(\d+)\s*(m|h|d|w)(?=\s|$)/gi,
+    extract: m => {
+      const unit = { m: 1, h: 60, d: 1440, w: 10080 }[m[2].toLowerCase()];
+      const minutes = Number(m[1]) * (unit ?? 0);
+      return minutes > 0 && minutes <= 10080 ? { type: 'interval', value: String(minutes) } : null;
     },
   },
   // /tag <value>
@@ -219,6 +239,7 @@ const TOKEN_REGEXES: { type: TokenType; regex: RegExp; extract: (match: RegExpMa
 export function extractTokens(text: string, anchor?: Date): ParsedInput {
   const tokens: ExtractedToken[] = [];
   let remaining = text;
+  let plan: string | undefined;
 
   const removals: { start: number; end: number }[] = [];
 
@@ -226,8 +247,9 @@ export function extractTokens(text: string, anchor?: Date): ParsedInput {
     const regex = new RegExp(pattern.regex.source, pattern.regex.flags);
     let match: RegExpExecArray | null;
     while ((match = regex.exec(remaining)) !== null) {
-      const token = pattern.extract(match, anchor);
+      const token = pattern.extract(match, anchor, plan);
       if (token) {
+        if (token.type === 'start') { plan = token.value; }
         removals.push({ start: match.index, end: match.index + match[0].length });
         tokens.push(token);
       }
@@ -281,6 +303,8 @@ export function highlightRanges(text: string): HighlightRange[] {
   const HIGHLIGHT_PATTERNS: { type: TokenType; regex: RegExp }[] = [
     { type: 'today',    regex: /(?<=^|\s)\/today(?=\s|$)/g },
     { type: 'priority', regex: /(?<=^|\s)\/p\s+(?:high|medium|med|low|none)(?=\s|$)/gi },
+    { type: 'interval', regex: /(?<=^|\s)\/every\s+\d+\s*[mhdw](?=\s|$)/gi },
+    { type: 'start',    regex: /(?<=^|\s)\/start\s+.+?(?=\s*(?:\/|#|@|!!)|$)/gi },
     { type: 'due',      regex: /(?<=^|\s)\/due\s+.+?(?=\s*(?:\/|#|@|!!)|$)/gi },
     { type: 'tag',      regex: /(?<=^|\s)\/tag\s+\S+(?=\s|$)/gi },
     { type: 'status',   regex: /(?<=^|\s)\/status\s+\S+(?=\s|$)/gi },

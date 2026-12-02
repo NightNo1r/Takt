@@ -16,6 +16,7 @@ import { TokenHighlightOverlay } from './TokenHighlightOverlay';
 import { formatDueDateDisplay } from '../tasks/dueDate';
 import { PRIORITY_DOT, PRIORITY_LABEL, SEGMENT, SEGMENT_EMPTY } from '../../lib/taskConstants';
 import { QuickAddDueDatePicker } from './QuickAddDueDatePicker';
+import taktIcon from '../../../../src-tauri/icons/icon.png';
 import { Key } from '../ui/Key';
 
 const COLLAPSED_HEIGHT = 60;
@@ -57,6 +58,8 @@ type TokenDerivedMetadata = {
   priority?: MetadataState['priority'];
   today: boolean;
   dueDate?: string;
+  plannedDate?: string;
+  reminderIntervalMinutes?: number;
   tags: string[];
   status?: string;
 };
@@ -71,6 +74,8 @@ function deriveTokenMetadata(text: string, anchor: string | null): TokenDerivedM
   for (const token of tokens) {
     if (token.type === 'priority') derived.priority = token.value as MetadataState['priority'];
     if (token.type === 'today') derived.today = true;
+    if (token.type === 'start') { derived.plannedDate = token.value; }
+    if (token.type === 'interval') { derived.reminderIntervalMinutes = Number(token.value); }
     if (token.type === 'due') derived.dueDate = token.value;
     if (token.type === 'tag') derived.tags.push(token.value);
     if (token.type === 'status') derived.status = token.value;
@@ -211,6 +216,7 @@ export function QuickAddApp() {
   const handleInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const newValue = e.target.value;
     setTitle(newValue);
+    setCaptureError('');
 
     if (!expanded && highlightRanges(newValue).length > 0) setExpanded(true);
 
@@ -276,7 +282,11 @@ export function QuickAddApp() {
   const handleSubmit = useCallback(async () => {
     const { cleanTitle } = extractTokens(title, anchor.current ? new Date(anchor.current) : undefined);
     const trimmed = cleanTitle.trim();
-    if (!trimmed || submitting) return;
+    if (/(?:^|\s)\/(?:start|every|due)(?=\s|$)/i.test(cleanTitle)) {
+      setCaptureError(t('Check the date or interval. Use /start tomorrow 09:00 or /every 2h.'));
+      return;
+    }
+    if (!trimmed || submitting) { return; }
 
     const finalMeta = effectiveMetadata;
 
@@ -288,6 +298,8 @@ export function QuickAddApp() {
         priority: finalMeta.priority,
         today: finalMeta.today,
         dueDate: finalMeta.dueDate,
+        plannedDate: tokenMetadata.plannedDate,
+        reminderIntervalMinutes: tokenMetadata.reminderIntervalMinutes,
         tags: finalMeta.tags,
       }) as { id: string } | null;
 
@@ -302,7 +314,7 @@ export function QuickAddApp() {
       setSubmitting(false);
       setTimeout(() => setError(false), 600);
     }
-  }, [title, effectiveMetadata, submitting, reset]);
+  }, [title, effectiveMetadata, tokenMetadata, submitting, reset]);
 
   const cyclePriority = useCallback(() => {
     setMetadata((prev) => {
@@ -414,21 +426,12 @@ export function QuickAddApp() {
       >
         {/* Title input row */}
         <div className="flex items-center gap-2 px-3 h-[50px]">
-          {/* Ghost checkbox + priority dot (matching InlineTaskInput) */}
-          <div className="flex items-center gap-1.5">
-            <span className="inline-flex size-5 items-center justify-center">
-              <span
-                className="inline-flex size-3.5 items-center justify-center rounded-full border border-dashed"
-                style={{ borderColor: 'var(--foreground-muted, rgba(255,255,255,0.35))' }}
-              />
-            </span>
-                <span
-                  className={[
-                    'size-[5px] rounded-full transition-colors duration-200',
-                    PRIORITY_DOT[effectiveMetadata.priority],
-                  ].join(' ')}
-                />
-              </div>
+          <button type="button" aria-label={t("Open Takt")} title={t("Open Takt")}
+            className="size-7 shrink-0 rounded-md focus-visible:ring-1 focus-visible:ring-ring"
+            onClick={() => { void window.quickAdd.openMain().catch(reason => setCaptureError(String(reason))); }}>
+            <img src={taktIcon} alt="" className="size-full" />
+          </button>
+          <span className={`size-[5px] rounded-full ${PRIORITY_DOT[effectiveMetadata.priority]}`} />
 
           {/* Input with overlay mirror */}
           <div className="relative flex-1 min-w-0">
@@ -551,6 +554,9 @@ export function QuickAddApp() {
             />
 
             <span aria-hidden="true" className="text-border select-none">&middot;</span>
+
+            {tokenMetadata.plannedDate && <span>{t('Plan')} {formatDueDateDisplay(tokenMetadata.plannedDate)}</span>}
+            {tokenMetadata.reminderIntervalMinutes && <span>{t('Every {minutes} min until done', { minutes: tokenMetadata.reminderIntervalMinutes })}</span>}
 
             {/* Today toggle */}
             <button

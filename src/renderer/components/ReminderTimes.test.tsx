@@ -53,7 +53,7 @@ it('saves a two-hour interval on an undated task and lets the user disable it', 
   const root = createRoot(host);
   function Form() {
     const [minutes, setMinutes] = useState<number | null>(null);
-    return <ReminderInterval value={minutes} onChange={async next => { await onChange(next); setMinutes(next); }} />;
+    return <ReminderInterval timing="unset" value={minutes} onChange={async next => { await onChange(next); setMinutes(next); }} />;
   }
   try {
     await act(() => root.render(<Form />));

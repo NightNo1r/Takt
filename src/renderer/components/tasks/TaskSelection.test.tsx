@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import type { Task } from '../../../types/models';
 import { useToastStore } from '../../stores/toastStore';
-import { TaskSelection } from './TaskSelection';
+import { TaskSelection, TaskSelectionMark } from './TaskSelection';
 
 const task = (id: string, parentId: string | null = null, status: Task['status'] = 'active'): Task => ({
   id, parentId, title: id, status, today: false, body: null, priority: 'none', tags: [],
@@ -28,7 +28,9 @@ it('keeps bulk selection visible, commits one confirmed request and preserves se
   async function render(visible: Task[], subtaskCandidates?: Task[]) {
     await act(() => root.render(
       <TaskSelection allTasks={[parent, child, old, other]} visibleTasks={visible} subtaskCandidates={subtaskCandidates}>
-        <div data-task-row="Parent">Parent</div>
+        <h2>Inbox</h2>
+        {visible.flatMap(task => task === parent ? [task, ...(subtaskCandidates ?? [child, old]).filter(t => t.parentId === task.id)] : [task]).map(task =>
+          <div key={task.id} data-task-row={task.id}>{task.title}<TaskSelectionMark task={task} /></div>)}
       </TaskSelection>,
     ));
   }
@@ -37,7 +39,10 @@ it('keeps bulk selection visible, commits one confirmed request and preserves se
   }
   try {
     await render([parent, other]);
-    await click(host.querySelector('[data-task-row]')!, { metaKey: true });
+    const first = host.querySelector<HTMLElement>('[data-task-row]')!;
+    await click(first, { metaKey: true });
+    expect(host.querySelector('[data-task-row]')).toBe(first);
+    expect(host.querySelector('h2')?.textContent).toBe('Inbox');
     expect(row('Parent').getAttribute('aria-checked')).toBe('true');
     await click(button('Delete'));
     expect(button('Confirm deletion').disabled).toBe(true);

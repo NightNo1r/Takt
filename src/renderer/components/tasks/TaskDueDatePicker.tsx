@@ -16,6 +16,7 @@ import { formatDueDateDisplay, deadlineValue, toISODateTime, localClock, parseDu
 
 export interface TaskDueDatePickerProps {
   dueDate: string | null;
+  hasPlan?: boolean;
   dateKind?: 'plan' | 'due';
   onChange: (next: string | null) => void | Promise<void>;
   emptyLabel: string;
@@ -64,6 +65,7 @@ const RECURRENCE_PRESETS = [
 export const TaskDueDatePicker = ({
   dueDate,
   dateKind = 'due',
+  hasPlan = false,
   onChange,
   emptyLabel,
   variant,
@@ -82,6 +84,8 @@ export const TaskDueDatePicker = ({
   const t = useT();
   const [open, setOpen] = useState(false);
   const [repeatExpanded, setRepeatExpanded] = useState(!!recurrence);
+  const [planError, setPlanError] = useState('');
+  const [savingPlan, setSavingPlan] = useState(false);
   const [notifBlocked, setNotifBlocked] = useState(false);
   const [customN, setCustomN] = useState(2);
   const [customUnit, setCustomUnit] = useState<'days' | 'weeks' | 'months'>('days');
@@ -278,7 +282,7 @@ export const TaskDueDatePicker = ({
           onKeyDown={(event) => event.stopPropagation()}
         >
           {variant === 'meta' ? <CalendarIcon className="size-3" aria-hidden="true" /> : null}
-          {displayLabel}{reminderIntervalMinutes ? t(' · every {minutes} min', { minutes: reminderIntervalMinutes }) : ''}
+          {displayLabel}{dateKind === 'due' && reminderIntervalMinutes ? t(' · every {minutes} min', { minutes: reminderIntervalMinutes }) : ''}
         </button>
       </Popover.Trigger>
 
@@ -360,12 +364,24 @@ export const TaskDueDatePicker = ({
           </div>
         )}
 
-        {onRulesChange && <div className="border-t border-border">
-          <ReminderRulesEditor rules={reminderRules} hasDue={!!dueDate} onChange={onRulesChange} />
+        {dateKind === 'plan' && dueDate && onRulesChange && <div className="border-t border-border p-2 text-xs">
+          <label className="flex items-center gap-2"><input type="checkbox" disabled={savingPlan}
+            checked={reminderRules.some(rule => rule.kind === 'planned')} onChange={async event => {
+              const next = reminderRules.filter(rule => rule.kind !== 'planned');
+              setSavingPlan(true);
+              setPlanError('');
+              try { await onRulesChange(event.target.checked ? [...next, { kind: 'planned' }] : next); }
+              catch (reason) { setPlanError(String(reason)); }
+              finally { setSavingPlan(false); }
+            }} />{t('At planned start')}</label>
+          {planError && <p role="alert">{planError}</p>}
         </div>}
-        {onIntervalChange && (
+        {dateKind === 'due' && onRulesChange && <div className="border-t border-border">
+          <ReminderRulesEditor rules={reminderRules} hasDue={!!dueDate} hasPlan={hasPlan} onChange={onRulesChange} />
+        </div>}
+        {onIntervalChange && (dateKind === 'due' || dueDate) && (
           <div className="border-t border-border">
-            <ReminderInterval value={reminderIntervalMinutes} onChange={onIntervalChange} />
+            <ReminderInterval timing={dateKind === 'plan' ? (dueDate ? 'plan' : 'unset') : (hasPlan ? 'plan' : dueDate ? 'due' : 'unset')} value={reminderIntervalMinutes} onChange={onIntervalChange} />
           </div>
         )}
 

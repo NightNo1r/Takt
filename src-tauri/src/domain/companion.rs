@@ -223,6 +223,15 @@ fn batch(db: &Connection, items: &Value) -> Result<Value> {
             let name = identifier(reference)?;
             ensure!(!refs.contains_key(name), "Duplicate batch ref: {name}");
         }
+        if op == "move" {
+            ensure!(fields.keys().all(|key| matches!(key.as_str(), "id" | "status" | "ifRevision")),
+                "Batch move accepts id, status and ifRevision");
+            let id = identifier(&item["id"])?;
+            guard_task(db, item)?;
+            cli_task(db, "task:bulk-change", &json!({"ids":[id], "status":item["status"]}))?;
+            result.push(cli_task(db, "task:get", &item["id"])?);
+            continue;
+        }
         if let Some(reference) = fields.remove("parentRef") {
             ensure!(
                 !fields.contains_key("parentId"),
@@ -296,6 +305,12 @@ pub(crate) fn dispatch(
 ) -> Result<Value> {
     let arg = args.first().unwrap_or(&Value::Null);
     let tx = db.savepoint()?;
+    if channel == "cli:batch-preview" {
+        // Use the real validation, triggers and revision checks, then discard the whole savepoint.
+        let tasks = batch(&tx, arg)?;
+        tx.finish()?;
+        return Ok(json!({"committed":false,"tasks":tasks}));
+    }
     if channel == "cli:anchor" {
         let clock = request_clock(&tx, arg)?;
         tx.commit()?;
@@ -404,8 +419,20 @@ mod tests {
         let anchor = call("cli:anchor", json!("group"), None).unwrap();
         assert_eq!(call("cli:anchor", json!("group"), None).unwrap(), anchor);
         let group = json!([{"op":"add","title":"A"},{"op":"add","title":"B"}]);
+        let preview = call("cli:batch-preview", group.clone(), None).unwrap();
+        assert_eq!(preview["tasks"].as_array().unwrap().len(), 2);
+        assert_eq!(call("task:list", json!({}), None).unwrap(), json!([]));
+        assert_eq!(
+            call("cli:history-head", json!({}), None).unwrap()["undo"],
+            Value::Null
+        );
         let result = call("cli:batch", group.clone(), Some("group")).unwrap();
         assert_eq!(call("cli:batch", group, Some("group")).unwrap(), result);
+        let move_task = json!([{"op":"move","id":result[0]["id"],"status":"waiting","ifRevision":result[0]["revision"]}]);
+        let moved = call("cli:batch-preview", move_task, None).unwrap();
+        assert_eq!(moved["tasks"][0]["status"], "waiting");
+        assert_eq!(call("task:get", result[0]["id"].clone(), None).unwrap()["revision"], result[0]["revision"]);
+
         assert!(call(
             "cli:batch",
             json!([{"op":"add","title":"different"}]),

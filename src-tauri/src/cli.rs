@@ -49,6 +49,7 @@ fn allowed(channel: &str) -> bool {
             | "cli:capture-link"
             | "cli:anchor"
             | "cli:batch"
+            | "cli:batch-preview"
             | "cli:history"
             | "cli:history-head"
             | "cli:profile"

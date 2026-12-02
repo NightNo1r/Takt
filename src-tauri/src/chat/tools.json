@@ -107,16 +107,16 @@
           "type": ["integer", "null"],
           "minimum": 1,
           "maximum": 10080,
-          "description": "Repeat notifications on this open task until completion. Every two hours = 120. Independent of task recurrence and due date. Set null to disable."
+          "description": "Repeat notifications on this open task until completion. Every two hours = 120. Starts at plannedDate if set, otherwise at the deadline or one interval after setup. Set null to disable."
         },
         "reminderRules": {
           "type": "array",
-          "description": "Independent alerts, combined with the deadline and interval. Before uses minutes before due; interval repeats every N minutes until done; absolute uses an ISO datetime; daily uses local HH:MM; weekly adds ISO weekdays (Monday=1); monthly adds day 1..31. Updating this array replaces the additional rules.",
+          "description": "Independent alerts, combined with the deadline and interval. Planned fires at plannedDate; before uses minutes before due; interval repeats every N minutes until done; absolute uses an ISO datetime; daily uses local HH:MM; weekly adds ISO weekdays (Monday=1); monthly adds day 1..31. Updating this array replaces the additional rules.",
           "items": {
             "type": "object",
             "required": ["kind"],
             "properties": {
-              "kind": {"type":"string","enum":["before","interval","absolute","daily","weekly","monthly"]},
+              "kind": {"type":"string","enum":["planned","before","interval","absolute","daily","weekly","monthly"]},
               "minutes": {"type":"integer","minimum":0},
               "at": {"type":"string"},
               "time": {"type":"string"},
@@ -263,16 +263,16 @@
           "type": ["integer", "null"],
           "minimum": 1,
           "maximum": 10080,
-          "description": "Repeat notifications on this open task until completion. Every two hours = 120. Independent of task recurrence and due date. Set null to disable."
+          "description": "Repeat notifications on this open task until completion. Every two hours = 120. Starts at plannedDate if set, otherwise at the deadline or one interval after setup. Set null to disable."
         },
         "reminderRules": {
           "type": "array",
-          "description": "Independent alerts, combined with the deadline and interval. Before uses minutes before due; interval repeats every N minutes until done; absolute uses an ISO datetime; daily uses local HH:MM; weekly adds ISO weekdays (Monday=1); monthly adds day 1..31. Updating this array replaces the additional rules.",
+          "description": "Independent alerts, combined with the deadline and interval. Planned fires at plannedDate; before uses minutes before due; interval repeats every N minutes until done; absolute uses an ISO datetime; daily uses local HH:MM; weekly adds ISO weekdays (Monday=1); monthly adds day 1..31. Updating this array replaces the additional rules.",
           "items": {
             "type": "object",
             "required": ["kind"],
             "properties": {
-              "kind": {"type":"string","enum":["before","interval","absolute","daily","weekly","monthly"]},
+              "kind": {"type":"string","enum":["planned","before","interval","absolute","daily","weekly","monthly"]},
               "minutes": {"type":"integer","minimum":0},
               "at": {"type":"string"},
               "time": {"type":"string"},

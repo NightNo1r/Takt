@@ -83,7 +83,7 @@ fn rule_times(
     }
 
     // Stop reading calendar dates once even a new wall-clock match could not enter this page.
-    let mut lo = from;
+    let mut lo = from.max(rule.calendar_from);
     let mut hi = end;
     while !rule.calendar.is_empty() && lo <= hi {
         if upcoming {

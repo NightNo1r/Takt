@@ -140,4 +140,9 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "1a7f0d26fb05ef56152e79a0c7a1bfc3ca275f70795c8557d07d1d71c6cc7c57",
         include_str!("migrations/0027_task_sync_errors.sql"),
     ),
+    (
+        1797292800000,
+        "a5ad4f62c85805095dbf2e719ed3540df5d025cdeba6123ac4ac860652b57626",
+        include_str!("migrations/0028_planned_reminders.sql"),
+    ),
 ];

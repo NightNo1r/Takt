@@ -76,6 +76,7 @@ fn allowed(window: &str, channel: &str, args: &[Value]) -> bool {
                     | "quick-add:resize"
                     | "quick-add:ready"
                     | "quick-add:hide"
+                    | "quick-add:open-main"
                     | "quick-add:navigate-task"
             ) || (channel == "settings:get"
                 && args.first().and_then(Value::as_str) == Some("theme"))

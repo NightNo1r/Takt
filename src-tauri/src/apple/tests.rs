@@ -606,9 +606,11 @@ fn repeated_reminders_keep_one_open_task() {
         json!({"title":"Call", "reminderIntervalMinutes":120}),
     );
     assert_eq!(task["reminderIntervalMinutes"], 120);
-    let at = dates::due(task["createdAt"].as_str().unwrap())
-        .unwrap()
-        .timestamp();
+    // The trigger starts when the insert reaches SQLite, possibly a second after createdAt.
+    let at: i64 = lock_db(&f.db).unwrap().query_row(
+        "SELECT started FROM reminder_rules WHERE task_id=? AND stopped IS NULL",
+        [task["id"].as_str().unwrap()], |row| row.get(0),
+    ).unwrap();
     let plan = notification_plan(&lock_db(&f.db).unwrap(), at).unwrap();
     assert_eq!(plan["rows"][0]["at"], at + 7200);
     assert_eq!(plan["rows"][1]["at"], at + 14400);
@@ -722,6 +724,83 @@ fn unconfirmed_history_survives_restart_and_long_gaps() {
     let next = notification_plan(&db, later).unwrap();
     assert_eq!(next["rows"][0]["key"], rows[0]["key"]);
     assert_eq!(next["rows"][0]["at"], later + 7200);
+}
+
+#[test]
+fn planned_start_drives_reminders() {
+    let f = Fixture::new();
+    let plan = "2040-06-04T10:00";
+    let at = dates::due(plan).unwrap().timestamp();
+    let task = f.edit(
+        "task:create",
+        json!({"title":"Report","plannedDate":plan,
+        "dueDate":"2040-06-08T17:00","reminderIntervalMinutes":120,
+        "reminderRules":[{"kind":"daily","time":"11:00"}]}),
+    );
+    let id = task["id"].as_str().unwrap();
+    let options = json!({"taskId":id,"view":"upcoming","limit":3});
+    {
+        let db = lock_db(&f.db).unwrap();
+        let now = at - 90 * 86400;
+        let signals = notifications::occurrences(&db, &options, now).unwrap();
+        let times: Vec<_> = signals["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["at"].as_i64().unwrap())
+            .collect();
+        assert_eq!(times, [at, at + 3600, at + 7200]);
+        assert_eq!(notification_plan(&db, now).unwrap()["rows"][0]["at"], at);
+        assert!(notifications::cloud_repeats(&db, id, at - 86400)
+            .unwrap()
+            .contains(&at));
+    }
+    f.edit(
+        "task:update",
+        json!({"id":id,"plannedDate":"2040-06-05T12:15"}),
+    );
+    let new_start = dates::due("2040-06-05T12:15").unwrap().timestamp();
+    assert_eq!(
+        notifications::occurrences(&lock_db(&f.db).unwrap(), &options, at - 1).unwrap()["items"][0]
+            ["at"],
+        new_start
+    );
+    f.edit("task:complete", json!({"id":id}));
+    assert!(
+        notifications::occurrences(&lock_db(&f.db).unwrap(), &options, at).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn start_alert_follows_plan_edits() {
+    let f = Fixture::new();
+    let task = f.edit(
+        "task:create",
+        json!({"title":"Send invoice","plannedDate":"2040-06-04",
+        "reminderRules":[{"kind":"planned"}]}),
+    );
+    let at = dates::due("2040-06-04T09:00").unwrap().timestamp();
+    let id = task["id"].as_str().unwrap();
+    {
+        let db = lock_db(&f.db).unwrap();
+        assert_eq!(
+            notification_plan(&db, at - 86400).unwrap()["rows"][0]["at"],
+            at
+        );
+        assert!(notifications::cloud_repeats(&db, id, at - 86400)
+            .unwrap()
+            .contains(&at));
+    }
+    f.edit("task:update", json!({"id":id,"plannedDate":null}));
+    assert!(
+        notification_plan(&lock_db(&f.db).unwrap(), at - 86400).unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

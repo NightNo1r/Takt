@@ -1,4 +1,4 @@
-import { useT } from '../../lib/i18n';
+import { t, useT } from '../../lib/i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Paperclip } from 'lucide-react';
@@ -119,10 +119,28 @@ export const PrioritySegment = ({
 
 // ─── Merged Date + Recurrence Segment ───────────────────────
 
+// Both date pickers edit the same alarms. Request permission after the task is saved.
+function reminderActions(task: Task, onUpdate: UpdateTaskAction) {
+  return {
+    reminderIntervalMinutes: task.reminderIntervalMinutes,
+    reminderRules: task.reminderRules,
+    onIntervalChange: async (reminderIntervalMinutes: number | null) => {
+      if (!await onUpdate({ id: task.id, reminderIntervalMinutes })) {
+        throw new Error(t('Could not save reminder interval.'));
+      }
+    },
+    onRulesChange: async (reminderRules: NonNullable<Task['reminderRules']>) => {
+      if (!await onUpdate({ id: task.id, reminderRules })) { throw new Error(t('Could not save reminder rules.')); }
+      if (reminderRules.length > (task.reminderRules?.length ?? 0)) { await getUntask().notifications.requestPermission(); }
+    },
+  };
+}
+
 export const PlannedSegment = ({ task, onUpdate }: { task: Task; onUpdate: UpdateTaskAction }) => {
   const t = useT();
   return (
     <TaskDueDatePicker dueDate={task.plannedDate ?? null} emptyLabel={t('+ plan')} variant="segment"
+      {...reminderActions(task, onUpdate)}
       dateKind="plan" recurrenceZone={task.recurrenceZone}
       recurrence={task.dueDate ? undefined : task.recurrence}
       onRecurrenceChange={task.dueDate || task.status === 'done' || task.status === 'cancelled' ? undefined : recurrence => { void onUpdate({ id: task.id, recurrence }); }}
@@ -157,17 +175,7 @@ export const DateSegment = ({
         dueDate={task.dueDate}
         emptyLabel={t('+ due')}
         variant="segment"
-        reminderIntervalMinutes={task.reminderIntervalMinutes}
-        onIntervalChange={async reminderIntervalMinutes => {
-          if (!await onUpdate({ id: task.id, reminderIntervalMinutes })) {
-            throw new Error(t('Could not save reminder interval.'));
-          }
-        }}
-        reminderRules={task.reminderRules}
-        onRulesChange={async reminderRules => {
-          if (!await onUpdate({ id: task.id, reminderRules })) { throw new Error(t('Could not save reminder rules.')); }
-          if (reminderRules.length > (task.reminderRules?.length ?? 0)) { await getUntask().notifications.requestPermission(); }
-        }}
+        {...reminderActions(task, onUpdate)} hasPlan={!!task.plannedDate}
         reminderTimes={task.reminderTimes}
         onReminderTimesChange={async reminderTimes => {
           if (!await onUpdate({ id: task.id, reminderTimes })) {

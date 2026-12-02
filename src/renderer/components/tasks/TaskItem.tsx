@@ -8,6 +8,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { AlignLeft, Bell, Bookmark, Check, GripVertical, Paperclip } from 'lucide-react';
 
 import { isTerminalStatus, type Task } from '../../../types/models';
+import { TaskSelectionMark, useTaskSelection } from './TaskSelection';
 import { cn } from '../../lib/utils';
 import { hasNoteContent } from './noteContent';
 import { SNAPPY, fadeVariants, heightVariants } from '../../lib/animation';
@@ -82,6 +83,7 @@ export const TaskItem = ({
   children,
 }: TaskItemProps) => {
   const t = useT();
+  const selection = useTaskSelection();
   const reminder = useReminderStatus(task.id);
   const updateTask = useTaskStore((state) => state.updateTask);
   const [titleDraft, setTitleDraft] = useState(task.title);
@@ -129,7 +131,7 @@ export const TaskItem = ({
     isDragging,
   } = useSortable({
     id: task.id,
-    disabled: !reorderable,
+    disabled: !!selection || !reorderable,
     transition: SORTABLE_TRANSITION,
     animateLayoutChanges: (args) =>
       args.isSorting || args.wasDragging,
@@ -210,7 +212,7 @@ export const TaskItem = ({
       style={style}
       data-task-id={task.id}
       role="option"
-      aria-selected={isExpanded}
+      aria-selected={selection ? selection.selected.has(task.id) : isExpanded}
       tabIndex={isFocused ? 0 : -1}
       onFocus={(event) => {
         event.stopPropagation();
@@ -219,7 +221,7 @@ export const TaskItem = ({
       onContextMenu={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        onContextMenu?.(event, task.id);
+        if (!selection) { onContextMenu?.(event, task.id); }
       }}
       className={cn(
         'group/row overflow-hidden border-b border-border/40 last:border-b-0 outline-none transition-colors duration-100',
@@ -229,7 +231,7 @@ export const TaskItem = ({
       )}
     >
       <div data-task-row={task.id} onClick={() => onToggleExpand(task.id)} className="flex min-h-10 items-center gap-2 px-1.5">
-        <div className="flex items-center gap-1.5">
+        <div inert={!!selection} className="flex items-center gap-1.5">
           {hasChildren && childrenDoneCount < childrenCount ? (
             <Popover.Root
               open={completeConfirmOpen}
@@ -507,7 +509,13 @@ export const TaskItem = ({
             ) : null}
           </AnimatePresence>
 
-          {childrenCount > 0 && (
+          {childrenCount > 0 && (selection ? <button type="button" aria-expanded={isExpanded}
+            aria-label={t('Subtasks for {title}', { title: task.title })} onClick={event => {
+              event.stopPropagation();
+              onToggleExpand(task.id);
+            }} className="h-5 rounded border border-border px-1.5 font-mono text-[10px]">
+            {childrenDoneCount}/{childrenCount}
+          </button> : (
             <Tooltip>
               <TooltipTrigger asChild>
                 <span className="inline-flex h-5 items-center rounded border border-border/70 bg-muted/40 px-1.5 font-mono text-[10px] text-muted-foreground">
@@ -518,7 +526,7 @@ export const TaskItem = ({
                 {t('{done}/{count} subtasks done', { done: childrenDoneCount, count: childrenCount })}
               </TooltipContent>
             </Tooltip>
-          )}
+          ))}
 
           <AnimatePresence>
             {isCompleted && completedAtLabel ? (
@@ -537,6 +545,7 @@ export const TaskItem = ({
                     event.stopPropagation();
                     onOpenDetail(task.id);
                   }}
+                  disabled={!!selection}
                   aria-label={t('Open detail page for "{title}"', { title: task.title })}
                   className="inline-flex size-6 items-center justify-center text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
                 >
@@ -547,9 +556,10 @@ export const TaskItem = ({
             </Tooltip>
           )}
 
-          <Tooltip>
+          {(!selection || reorderable) && <Tooltip>
             <TooltipTrigger asChild>
               <button
+                disabled={!!selection}
                 ref={bookmarkRef}
                 type="button"
                 onClick={(event) => {
@@ -570,9 +580,9 @@ export const TaskItem = ({
             <TooltipContent>
               {isToday ? t('Remove from Today') : t('Add to Today')}
             </TooltipContent>
-          </Tooltip>
+          </Tooltip>}
 
-          {reorderable && (
+          {selection ? <TaskSelectionMark task={task} /> : reorderable && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <button

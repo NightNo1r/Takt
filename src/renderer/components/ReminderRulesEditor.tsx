@@ -6,15 +6,17 @@ import type { ReminderRule } from '../../types/models';
 type Props = {
   rules: readonly ReminderRule[];
   hasDue: boolean;
+  hasPlan?: boolean;
   onChange: (rules: ReminderRule[]) => void | Promise<void>;
 };
 
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const kinds = { before: 'Before deadline', interval: 'Repeat every', absolute: 'On a date', daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' };
+const kinds = { planned: 'At planned start', before: 'Before deadline', interval: 'Repeat every', absolute: 'On a date', daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' };
 const field = 'rounded border border-border bg-background px-1.5 py-1 text-xs';
 
 function label(rule: ReminderRule) {
   switch (rule.kind) {
+    case 'planned': return t('At planned start');
     case 'interval': return t('Every {minutes} min until done', { minutes: rule.minutes });
     case 'before': return rule.minutes ? t('{minutes} min before deadline', { minutes: rule.minutes }) : t('At deadline');
     case 'absolute': return new Date(rule.at).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' });
@@ -26,6 +28,7 @@ function label(rule: ReminderRule) {
 
 function blank(kind: ReminderRule['kind']): ReminderRule {
   switch (kind) {
+    case 'planned': return { kind };
     case 'before': return { kind, minutes: 60 };
     case 'interval': return { kind, minutes: 120 };
     case 'absolute': return { kind, at: '' };
@@ -35,7 +38,7 @@ function blank(kind: ReminderRule['kind']): ReminderRule {
   }
 }
 
-export function ReminderRulesEditor({ rules, hasDue, onChange }: Props) {
+export function ReminderRulesEditor({ rules, hasDue, hasPlan = false, onChange }: Props) {
   const t = useT();
   const [index, setIndex] = useState<number | null>(null);
   const [draft, setDraft] = useState<ReminderRule>(blank(hasDue ? 'before' : 'daily'));
@@ -60,7 +63,7 @@ export function ReminderRulesEditor({ rules, hasDue, onChange }: Props) {
     } else { setDraft(rule); }
     setIndex(position);
   }
-  const valid = draft.kind === 'interval' ? Number.isInteger(draft.minutes) && draft.minutes >= 1 && draft.minutes <= 10080 :
+  const valid = draft.kind === 'planned' ? hasPlan : draft.kind === 'interval' ? Number.isInteger(draft.minutes) && draft.minutes >= 1 && draft.minutes <= 10080 :
     draft.kind === 'before' ? hasDue && Number.isInteger(draft.minutes) && draft.minutes >= 0 :
     draft.kind === 'absolute' ? Number.isFinite(Date.parse(draft.at)) :
     !!draft.time && (draft.kind !== 'weekly' || draft.weekdays.length > 0) &&
@@ -77,7 +80,7 @@ export function ReminderRulesEditor({ rules, hasDue, onChange }: Props) {
           </div>
         ))}
         <select aria-label={t('Rule type')} className={field} value={draft.kind} onChange={e => setDraft(blank(e.target.value as ReminderRule['kind']))}>
-          {Object.entries(kinds).map(([key, text]) => <option key={key} value={key} disabled={key === 'before' && !hasDue}>{t(text)}</option>)}
+          {Object.entries(kinds).map(([key, text]) => <option key={key} value={key} disabled={(key === 'before' && !hasDue) || (key === 'planned' && !hasPlan)}>{t(text)}</option>)}
         </select>
         <div className="flex flex-wrap items-center gap-1.5">
           {draft.kind === 'absolute' && <input type="datetime-local" step="1" aria-label={t('Reminder date and time')} className={field}

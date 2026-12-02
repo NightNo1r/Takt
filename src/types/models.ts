@@ -63,6 +63,7 @@ export function getDefaultStatusConfig(): TaskStatusConfig {
 // Keep in sync with src/main/db/schema.ts.
 
 export type ReminderRule =
+  | { kind: 'planned' }
   | { kind: 'before'; minutes: number }
   | { kind: 'interval'; minutes: number }
   | { kind: 'absolute'; at: string }

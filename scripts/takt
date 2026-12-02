@@ -63,7 +63,7 @@ def task_fields(parser):
     parser.add_argument("--at", type=wall_time, help="local HH:MM on the specified --due date")
     interval = parser.add_mutually_exclusive_group()
     interval.add_argument("--remind-every", dest="reminderIntervalMinutes", type=interval_minutes,
-                          metavar="DURATION", help="repeat until the task is completed, e.g. 2h")
+                          metavar="DURATION", help="repeat from the planned start, otherwise from the deadline or one interval after setup, e.g. 2h")
     if parser.get_default("channel") == "task:update":
         interval.add_argument("--clear-interval", action="store_true", help="stop interval reminders")
     reminders = parser.add_mutually_exclusive_group()
@@ -78,6 +78,8 @@ def task_fields(parser):
     parser.add_argument("--tz", dest="recurrenceZone", metavar="IANA_ZONE", help="repeat in this time zone, e.g. Europe/Berlin")
     parser.add_argument("--recurrence", type=nonempty, help="daily, weekly, monthly, every weekday, every N days/weeks/months")
     parser.add_argument("--reminder-offset", dest="reminderOffset", choices=("at_due","15m","1h","1d","off"))
+    if parser.get_default("channel") == "task:create":
+        parser.add_argument("--remind-on-start", action="store_true", help="alert once at the planned start (09:00 for a date only)")
     parser.add_argument("--remind-before", action="append", metavar="DURATION", help="independent offset, e.g. 3d or 1h")
     parser.add_argument("--reminder-rule", action="append", type=json.loads, help="repeat to set independent JSON rules")
     if parser.get_default("channel") == "task:create":
@@ -130,7 +132,8 @@ def parse_args(argv):
     listing.add_argument("--plan-to", dest="planTo", type=lambda v: dt.date.fromisoformat(v).isoformat())
     listing.add_argument("--offset", type=int, help="skip this many matching tasks for the next page")
     listing.add_argument("--parent", dest="parentId", type=nonempty)
-    batch = command(task,"batch","cli:batch","atomically add/update tasks from a JSON array, with one Undo")
+    batch = command(task,"batch","cli:batch","atomically add, update or move tasks from a JSON array, with one Undo")
+    batch.add_argument("--dry-run", action="store_true", help="preview the resulting tasks without saving changes")
     batch.add_argument("--file", default="-", help="JSON file, default stdin")
     history = command(task,"history","cli:history","list recent task changes")
     history.add_argument("id", nargs="?")
@@ -233,6 +236,10 @@ def parse_args(argv):
     search.add_argument("--limit", type=int, choices=range(1, 101), metavar="1..100")
     search.add_argument("--chats", dest="includeChats", action="store_true", default=None)
     args = parser.parse_args(argv)
+    if getattr(args, "dry_run", False):
+        if args.request_id:
+            parser.error("--request-id applies only to a committed batch")
+        args.channel = "cli:batch-preview"
     if args.channel == "cli:sync-now":
         args.channel = "reminders:force-sync" if args.service == "reminders" else "calendar:sync"
     if getattr(args, "noteId", None):
@@ -352,7 +359,7 @@ def request_args(args, now):
         return [{"id": args.id}]
     if channel == "task:reopen" and args.standalone:
         return [{"id": args.id, "standalone": True}]
-    if channel in ("cli:batch", "cli:capture-apply"):
+    if channel in ("cli:batch", "cli:batch-preview", "cli:capture-apply"):
         if args.file == "-":
             operations = json.load(sys.stdin)
         else:
@@ -407,8 +414,10 @@ def request_args(args, now):
         plan = due_date(argparse.Namespace(delay=None, due=args.planned, at=args.plan_at), now)
         if plan is not None:
             fields["plannedDate"] = plan
-        if args.reminder_rule or args.remind_before:
+        if args.reminder_rule or args.remind_before or getattr(args, "remind_on_start", False):
             rules=list(args.reminder_rule or [])
+            if getattr(args, "remind_on_start", False):
+                rules.append({"kind":"planned"})
             for offset in args.remind_before or []:
                 match = re.fullmatch(r"([0-9]+)([mhd])",offset)
                 if not match:

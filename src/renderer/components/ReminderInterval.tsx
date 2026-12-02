@@ -4,7 +4,8 @@ import { getUntask } from '../lib/untask';
 
 const MAX_MINUTES = 7 * 24 * 60;
 
-export function ReminderInterval({ value, onChange }: {
+export function ReminderInterval({ value, onChange, timing }: {
+  timing: 'plan' | 'due' | 'unset';
   value?: number | null;
   onChange: (minutes: number | null) => Promise<void>;
 }) {
@@ -45,6 +46,9 @@ export function ReminderInterval({ value, onChange }: {
           className="rounded border border-border px-1.5 disabled:opacity-40">{t('Save')}</button>
         {value != null && <button type="button" onClick={() => void save(null)} className="px-1">{t('Off')}</button>}
       </div>
+      <p className="text-muted-foreground">{t(timing === 'plan' ? 'First alert at the planned start (09:00 for a date without a time).'
+        : timing === 'due' ? 'First alert at the deadline. Set a planned start to begin earlier.'
+        : 'First alert after one interval.')}</p>
       {message && <p role="status" className="text-muted-foreground">{message}</p>}
     </fieldset>
   );

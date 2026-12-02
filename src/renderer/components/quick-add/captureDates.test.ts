@@ -35,3 +35,11 @@ it('separates the intended work date, deadline and existing task reference', () 
   expect(previewRow(proposal, clock)).toMatchObject({ date: '2027-01-01', planDate: '2026-12-31',
     priority: 'high', operation: 'update', reference: 'Отчёт', reminderTimes: '09:00, 18:00' });
 });
+
+it('resolves a Friday deadline after the following Monday start', () => {
+  const proposal = { title: 'Отчёт', evidence: 'с понедельника до пятницы', planPhrase: 'в понедельник в 09:00',
+    duePhrase: 'в пятницу в 17:00', reminderOffset: null, reminderIntervalMinutes: 120, question: null };
+  expect(previewRow(proposal, new Date(2026, 11, 2, 14).toISOString())).toMatchObject({
+    planDate: '2026-12-07', date: '2026-12-11', time: '17:00', interval: '120', question: '',
+  });
+});

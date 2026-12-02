@@ -18,6 +18,8 @@ Double-tap **Command (⌘)** anywhere on your Mac to capture a task. Give it a d
 | **Keep context** | Break work into subtasks, write notes and attach files. Move or delete a selection of tasks together and undo it in one step. |
 | **Sync with Apple** | Connect Apple Reminders and Calendar independently. Takt can sync tasks with a dedicated reminders list and dated tasks with events in a dedicated calendar. Select your iCloud account to use them across devices. |
 
+Quick Add accepts `Prepare report /start Monday 09:00 /due Friday 17:00 /every 2h`. The first alert fires at the planned start. Further alerts continue until completion. Click the Takt icon on the left to open the board and keep your draft.
+
 ## Build on your Mac
 
 Use **macOS 14 or later** with Xcode Command Line Tools (including Swift), **Rust 1.92+** and **Node.js 24+** with npm. Apple Silicon also supports the optional Bonsai runtime.
@@ -45,6 +47,8 @@ takt task list --view upcoming --sort due
 ```
 
 Commands return JSON. When the app is closed, the CLI starts Takt in the background without loading a model. An external assistant with terminal access can use the same commands. In Codex, try “Use $takt-cli to remind me tomorrow at 09:15 to send the print proof.” [CLI skill and command examples](skills/takt-cli/SKILL.md)
+
+Preview an external assistant’s proposed edits with `takt task batch --dry-run --file changes.json`. Apply the approved file as one undoable batch.
 
 ## Optional AI and storage
 

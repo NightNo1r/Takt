@@ -491,6 +491,10 @@ pub async fn dispatch(win: &WebviewWindow, channel: &str, args: &[Value]) -> Res
                 .context("Invalid height")?;
             win.set_size(LogicalSize::new(QUICK_WIDTH, h.clamp(48.0, 720.0)))?;
         }
+        "quick-add:open-main" => {
+            show(app)?;
+            win.hide()?;
+        }
         "quick-add:navigate-task" => {
             win.hide()?;
             show(app)?;

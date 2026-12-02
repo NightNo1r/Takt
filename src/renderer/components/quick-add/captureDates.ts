@@ -1,18 +1,18 @@
+import { parseQuickDates } from './slashCommands';
 import { t } from '../../lib/i18n';
 import { en, ru } from 'chrono-node';
 import { format } from 'date-fns';
 import type { CaptureProposal, CaptureRow } from '../../../types/capture';
 
-const VAGUE_TIME = /утром|вечером|ночью|днём|днем|morning|evening|afternoon|tonight|недел|выходны|week(?:end)?|\d\s*\/\s*\d/iu;
+const VAGUE_TIME = /утром|вечером|ночью|днём|днем|morning|evening|afternoon|tonight|(?<![а-яё])недел|выходны|week(?:end)?|\d\s*\/\s*\d/iu;
 
 // Resolve only the complete quoted phrase. Chrono otherwise guesses an hour for “утром”.
-function resolvePhrase(phrase: string, anchor: Date) {
+function resolvePhrase(phrase: string, anchor: Date, plan?: string) {
   const clean = phrase.trim().replace(/^(?:(?:до|к|by|on)\s+)/iu, '');
   if (VAGUE_TIME.test(clean) && !/\d.*(?:утром|вечером|morning|evening)/iu.test(clean)) {
     return null;
   }
-  const parser = /[а-яё]/iu.test(clean) ? ru : en;
-  const dates = parser.parse(clean, anchor, { forwardDate: true });
+  const dates = parseQuickDates(clean, anchor, plan);
   const result = dates[0];
   if (dates.length !== 1 || result.end || result.text.trim().toLowerCase() !== clean.toLowerCase()) {
     return null;
@@ -37,9 +37,9 @@ export function previewRow(proposal: CaptureProposal, anchor: string): CaptureRo
   const alternatives = /(?:\sили\s|\bor\b)/iu.test(proposal.evidence)
     && parser.parse(proposal.evidence, reference).length > 1;
   const omittedTime = VAGUE_TIME.test(proposal.evidence) && !VAGUE_TIME.test(phrase ?? '');
-  const due = phrase && !alternatives && !omittedTime ? resolvePhrase(phrase, reference) : null;
-  const unclear = alternatives || omittedTime ? proposal.evidence : phrase;
   const plan = proposal.planPhrase ? resolvePhrase(proposal.planPhrase, reference) : null;
+  const due = phrase && !alternatives && !omittedTime ? resolvePhrase(phrase, reference, plan?.date) : null;
+  const unclear = alternatives || omittedTime ? proposal.evidence : phrase;
   const planQuestion = proposal.planPhrase && !plan ? `Choose the planned date for “${proposal.planPhrase}”.` : '';
   const question = proposal.question || planQuestion || (unclear && !due ? `Choose the date or time for “${unclear}”.` : '');
   return {

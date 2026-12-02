@@ -19,6 +19,7 @@ struct Rule {
     started: i64,
     stopped: Option<i64>,
     fixed: BTreeMap<i64, &'static str>,
+    calendar_from: i64,
     calendar: Vec<ReminderSpec>,
     intervals: Vec<(i64, i64)>,
     observed: BTreeSet<i64>,
@@ -45,6 +46,16 @@ impl Rule {
         let due = row
             .get::<_, Option<String>>("due_date")?
             .and_then(|s| dates::due(&s));
+        let plan: Option<String> = row.get("planned_date")?;
+        let planned_at = plan.as_deref().and_then(dates::due).map(|d| d.timestamp());
+        // A date-only plan lets a morning calendar alarm precede the default 09:00 interval.
+        let calendar_from = match plan.as_deref() {
+            Some(day) if day.len() == 10 => {
+                dates::due(&format!("{day}T00:00")).map(|d| d.timestamp())
+            }
+            _ => planned_at,
+        }
+        .unwrap_or(started);
         let times: Value = serde_json::from_str(row.get_ref("times")?.as_str()?)?;
         let times = crate::domain::reminder_times(&times)?;
         let mut fixed = BTreeMap::new();
@@ -68,6 +79,12 @@ impl Rule {
         let specs: Vec<ReminderSpec> = serde_json::from_str(row.get_ref("specs")?.as_str()?)?;
         for spec in specs {
             let at = match spec {
+                ReminderSpec::Planned {} => {
+                    if let Some(at) = planned_at {
+                        fixed.insert(at, "Planned start");
+                    }
+                    None
+                }
                 ReminderSpec::Before { minutes } => {
                     due.map(|d| d.timestamp() - i64::from(minutes) * 60)
                 }
@@ -89,8 +106,8 @@ impl Rule {
         let mut intervals: Vec<(i64, i64)> = vec![];
         for duration in minutes {
             let step = duration * 60;
-            let anchor = due
-                .map(|d| d.timestamp())
+            let anchor = planned_at
+                .or_else(|| due.map(|d| d.timestamp()))
                 .unwrap_or_else(|| anchors.get(&duration).copied().unwrap_or(started) + step);
             // Drop covered cadences only when both their start and their phase match.
             if !intervals.iter().any(|&(first, faster)| {
@@ -106,6 +123,7 @@ impl Rule {
             started,
             stopped: row.get("stopped")?,
             fixed,
+            calendar_from,
             calendar,
             intervals,
             observed: BTreeSet::new(),
@@ -121,6 +139,7 @@ impl Rule {
     // Resolve each matching wall clock on its own date, including DST gaps and overlaps.
     fn calendar_slots(&self, from: i64, end: i64) -> BTreeSet<i64> {
         let mut result = BTreeSet::new();
+        let from = from.max(self.calendar_from);
         if self.calendar.is_empty() || end < from {
             return result;
         }
@@ -176,8 +195,9 @@ impl Rule {
             })
             .min();
         // A 31st may skip a whole intervening month.
+        let calendar_from = from.max(self.calendar_from);
         let calendar = self
-            .calendar_slots(from, from + 63 * 86_400)
+            .calendar_slots(calendar_from, calendar_from + 63 * 86_400)
             .into_iter()
             .find(|at| !self.observed.contains(at));
         [fixed, repeat, calendar].into_iter().flatten().min()
@@ -202,8 +222,9 @@ impl Rule {
     }
 
     fn upcoming(&self, now: i64) -> Vec<Value> {
+        // Queue distant starts even if Takt quits before the usual seven-day window opens.
         let from = (now + 1).max(self.started);
-        let end = now + HORIZON;
+        let end = now.max(self.calendar_from) + HORIZON;
         if from > end {
             return vec![];
         }
@@ -306,18 +327,18 @@ const RULES: &str = "SELECT r.*,t.title FROM reminder_rules r JOIN tasks t ON t.
 // EventKit has no alarm cadence on a single unfinished reminder. Export its upcoming instants.
 pub(super) fn cloud_repeats(db: &Connection, task: &str, now: i64) -> Result<BTreeSet<i64>> {
     let mut query = db.prepare_cached("SELECT t.id AS task_id, coalesce(r.id,t.id) AS id, t.title,
-        coalesce(r.started,unixepoch(t.created_at),?2) AS started, NULL AS stopped, t.due_date,
+        coalesce(r.started,unixepoch(t.created_at),?2) AS started, NULL AS stopped, t.due_date, t.planned_date,
         'off' AS offset, '[]' AS times, t.reminder_interval_minutes AS minutes, t.reminder_rules AS specs,coalesce(r.anchors,'{}') AS anchors
         FROM tasks t LEFT JOIN reminder_rules r ON r.task_id=t.id AND r.stopped IS NULL
         WHERE t.id=?1 AND (t.reminder_interval_minutes IS NOT NULL OR EXISTS(
-        SELECT 1 FROM json_each(t.reminder_rules) WHERE value->>'kind' IN ('daily','weekly','monthly','interval')))")?;
+        SELECT 1 FROM json_each(t.reminder_rules) WHERE value->>'kind' IN ('daily','weekly','monthly','interval','planned')))")?;
     let mut rows = query.query(params![task, now])?;
     let Some(row) = rows.next()? else {
         return Ok(BTreeSet::new());
     };
     let rule = Rule::load(db, row)?;
     let from = (now + 1).max(rule.started);
-    let end = now + HORIZON;
+    let end = now.max(rule.calendar_from) + HORIZON;
     let mut slots = rule.calendar_slots(from, end);
     for (first, step) in rule.first_repeats(from) {
         slots.extend(
@@ -331,7 +352,7 @@ pub(super) fn cloud_repeats(db: &Connection, task: &str, now: i64) -> Result<BTr
         rule.fixed
             .range(from..)
             .take_while(|(at, _)| **at <= end)
-            .filter(|(_, caption)| **caption == "Snoozed reminder")
+            .filter(|(_, caption)| matches!(**caption, "Snoozed reminder" | "Planned start"))
             .map(|(&at, _)| at),
     );
     Ok(slots
@@ -390,6 +411,7 @@ pub(super) fn plan(db: &Connection, now: i64) -> Result<Value> {
                     continue;
                 }
                 let caption = match row["title"].as_str() {
+                    Some("Planned start") => "Время начать задачу",
                     Some("Snoozed reminder") => "Отложенное напоминание",
                     Some("Task due in 15 minutes") => "До срока 15 минут",
                     Some("Task due in 1 hour") => "До срока 1 час",

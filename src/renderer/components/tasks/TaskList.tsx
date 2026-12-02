@@ -47,6 +47,7 @@ import { reconcileScopedReorder } from './statusLaneDrag';
 import { DragPreview } from './DragPreview';
 import { TaskBody } from './TaskBody';
 import { TaskContextMenu } from './TaskOverflowMenu';
+import { useTaskSelection } from './TaskSelection';
 import { TaskItem } from './TaskItem';
 
 const SHARED_DROP_ANIMATION: DropAnimation = {
@@ -100,6 +101,7 @@ export const TaskList = ({
   onNavigatePrevGroup,
 }: TaskListProps) => {
   const t = useT();
+  const selection = useTaskSelection();
   const completeTask = useTaskStore((state) => state.completeTask);
   const reopenTask = useTaskStore((state) => state.reopenTask);
   const createTask = useTaskStore((state) => state.createTask);
@@ -640,7 +642,7 @@ export const TaskList = ({
         aria-label={ariaLabel}
         aria-describedby={`${scopeId}-hint`}
         tabIndex={0}
-        onKeyDown={onKeyDown}
+        onKeyDown={selection ? undefined : onKeyDown}
         className="outline-none"
         {...(isPrimaryList ? { 'data-primary-focusable': '' } : undefined)}
       >

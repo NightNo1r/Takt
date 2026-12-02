@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub(crate) enum ReminderSpec {
+    Planned {},
     Before { minutes: u32 },
     Interval { minutes: u32 },
     Absolute { at: String },
@@ -20,7 +21,7 @@ pub(crate) fn reminder_specs(value: &Value) -> Result<Vec<ReminderSpec>> {
         serde_json::from_value(value.clone()).context("Invalid reminder rules")?;
     for spec in &mut specs {
         match spec {
-            ReminderSpec::Before { .. } => {}
+            ReminderSpec::Planned {} | ReminderSpec::Before { .. } => {}
             ReminderSpec::Interval { minutes } => ensure!(
                 (1..=10_080).contains(minutes),
                 "Reminder interval must be 1 to 10080 whole minutes."

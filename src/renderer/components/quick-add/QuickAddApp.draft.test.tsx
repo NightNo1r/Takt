@@ -11,7 +11,7 @@ it('restores manual entry after Escape and restart and transfers its original ti
   vi.setSystemTime(new Date(2026, 11, 1, 23, 55));
   let open!: (payload: QuickAddWindowPayload) => void;
   const api = { onPayload: (f: typeof open) => { open = f; return () => {}; }, loadCapture: async () => null,
-    getTags: async () => [], getStatuses: async () => [], saveCapture: vi.fn(async () => {}), resize: vi.fn(), hide: vi.fn() };
+    openMain: vi.fn(async () => {}), getTags: async () => [], getStatuses: async () => [], saveCapture: vi.fn(async () => {}), resize: vi.fn(), hide: vi.fn() };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('quickAdd', api);
   const el = document.createElement('div');
@@ -26,6 +26,10 @@ it('restores manual entry after Escape and restart and transfers its original ti
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Позвонить завтра');
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    await act(() => el.querySelector<HTMLButtonElement>('[aria-label="Open Takt"]')!.click());
+    expect(api.openMain).toHaveBeenCalledOnce();
+    await act(show);
+    expect(input.value).toBe('Позвонить завтра');
     vi.setSystemTime(new Date(2026, 11, 2, 0, 5));
     await act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     await act(() => root.unmount());
