@@ -79,8 +79,8 @@ jobs:
           ditto -x -k release/Takt-macOS-universal.zip "$RUNNER_TEMP/unpacked"
           app="$RUNNER_TEMP/unpacked/Takt.app"
           codesign --verify --deep --strict --all-architectures "$app"
-          lipo -verify_arch arm64 "$app/Contents/MacOS/takt"
-          lipo -verify_arch x86_64 "$app/Contents/MacOS/takt"
+          archs=$(lipo -archs "$app/Contents/MacOS/takt")
+          [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]]
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "${TAG#v}"
           test -x "$app/Contents/Resources/cli/install-cli.py"
           test -s "$app/Contents/Resources/skills/takt-cli/SKILL.md"
