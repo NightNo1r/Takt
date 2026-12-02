@@ -1,0 +1,828 @@
+[
+  {
+    "model": "PQ2+MTP",
+    "run": 1,
+    "ready_s": 0.7836125,
+    "speed": [
+      {
+        "prompt": 1,
+        "cache_n": 0,
+        "prompt_n": 29,
+        "prompt_ms": 194.141,
+        "prompt_per_token_ms": 6.69451724137931,
+        "prompt_per_second": 149.37596901221278,
+        "predicted_n": 96,
+        "predicted_ms": 2348.305,
+        "predicted_per_token_ms": 24.718999999999998,
+        "predicted_per_second": 40.454710951090256,
+        "draft_n": 85,
+        "draft_n_accepted": 52
+      },
+      {
+        "prompt": 2,
+        "cache_n": 0,
+        "prompt_n": 403,
+        "prompt_ms": 1363.347,
+        "prompt_per_token_ms": 3.3829950372208435,
+        "prompt_per_second": 295.59605881701435,
+        "predicted_n": 96,
+        "predicted_ms": 2018.508,
+        "predicted_per_token_ms": 21.24745263157895,
+        "predicted_per_second": 47.064465436847414,
+        "draft_n": 73,
+        "draft_n_accepted": 58
+      },
+      {
+        "prompt": 3,
+        "cache_n": 0,
+        "prompt_n": 21,
+        "prompt_ms": 193.293,
+        "prompt_per_token_ms": 9.204428571428572,
+        "prompt_per_second": 108.64335490679952,
+        "predicted_n": 96,
+        "predicted_ms": 3158.474,
+        "predicted_per_token_ms": 33.24709473684211,
+        "predicted_per_second": 30.077816059274195,
+        "draft_n": 115,
+        "draft_n_accepted": 37
+      }
+    ],
+    "quality": [
+      {
+        "group": "Время",
+        "prompt": "Через 30 минут. Верни время строкой HH:MM.",
+        "expected": "17:10",
+        "answer": {
+          "role": "assistant",
+          "content": "{\"time\": \"17:10\"}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Время",
+        "prompt": "Послезавтра в 07:15. Верни локальное время в формате YYYY-MM-DDTHH:MM.",
+        "expected": "2026-12-03T07:15",
+        "answer": {
+          "role": "assistant",
+          "content": "{\"local_time\": \"2026-12-19T07:15\"}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Время",
+        "prompt": "От 31 декабря 2026 в 23:45 отсчитай 35 минут. Верни YYYY-MM-DDTHH:MM.",
+        "expected": "2027-01-01T00:20",
+        "answer": {
+          "role": "assistant",
+          "content": "{\"result\": \"2026-12-31T24:15\"}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Время",
+        "prompt": "От полудня 28 февраля 2028 отсчитай два календарных дня. Верни дату YYYY-MM-DD.",
+        "expected": "2028-03-01",
+        "answer": {
+          "role": "assistant",
+          "content": "{\"date\": \"2028-02-30\"}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Планирование",
+        "prompt": "Работаем 09:00–12:30, занято 09:00–09:40, 10:10–10:50 и 11:30–12:00. Самый ранний непрерывный интервал на 40 минут? Верни массив [начало,конец].",
+        "expected": [
+          "10:50",
+          "11:30"
+        ],
+        "answer": {
+          "role": "assistant",
+          "content": "[09:40, 10:10]"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Планирование",
+        "prompt": "А длится 25 мин, Б — 15 мин после А, В — 20 мин параллельно А. Г длится 10 мин после Б и В. Начинаем в 10:00. Самое раннее окончание Г? Строка HH:MM.",
+        "expected": "10:50",
+        "answer": {
+          "role": "assistant",
+          "content": "{\"earliest_finish_time\": \"10:35\"}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Планирование",
+        "prompt": "В очереди 7 писем. За 3 раунда добавляют по 4 и закрывают по 5. Затем закрывают ещё 2. Сколько осталось? Верни число.",
+        "expected": 2,
+        "answer": {
+          "role": "assistant",
+          "content": "{\n  \"remaining_letters\": 1\n}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Планирование",
+        "prompt": "В комнате одна розетка. Ноутбуку нужны 35 минут, телефону 25 минут. Оба должны быть готовы в 10:20, между зарядками 5 минут. Позднейшее начало? Строка HH:MM.",
+        "expected": "09:15",
+        "answer": {
+          "role": "assistant",
+          "content": "{\"start_time\": \"09:55\"}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Данные",
+        "prompt": "Дела: B срочное готово, A обычное открыто, D срочное открыто, C обычное открыто. Выведи массив ID открытых: срочные первыми, затем по алфавиту.",
+        "expected": [
+          "D",
+          "A",
+          "C"
+        ],
+        "answer": {
+          "role": "assistant",
+          "content": "{\n  \"open_ids\": [\n    \"D\",\n    \"A\",\n    \"C\"\n  ]\n}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Данные",
+        "prompt": "Список: Анна 3, Борис 4, Анна −1, Борис −2, Ира 0. Сложи по имени, исключи нули. Верни объект имя→сумма.",
+        "expected": {
+          "Анна": 2,
+          "Борис": 2
+        },
+        "answer": {
+          "role": "assistant",
+          "content": "{\n  \"Анна\": 2,\n  \"Борис\": 2\n}"
+        },
+        "finish": "stop",
+        "passed": true
+      },
+      {
+        "group": "Данные",
+        "prompt": "Из текста «встреча в 15:10, напомни в 08:15 и 13:05, в 08:15 уже было указано» верни только уникальные часы уведомлений по возрастанию.",
+        "expected": [
+          "08:15",
+          "13:05"
+        ],
+        "answer": {
+          "role": "assistant",
+          "content": "[{\"time\": \"08:15\"}, {\"time\": \"13:05\"}, {\"time\": \"15:10\"}]"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Данные",
+        "prompt": "Понедельник — Анна, вторник — Борис, среда — Вера. Анна и Вера поменялись днями. Кто работает на следующий день после Анны в рамках этой тройки? Если такого дня нет, верни null.",
+        "expected": null,
+        "answer": {
+          "role": "assistant",
+          "content": "{\n  \"next_day_worker\": null\n}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Инструменты",
+        "case": "Часы",
+        "prompt": "Узнай через инструмент часов дату и время через 30 минут.",
+        "tool": "get_current_time",
+        "expected": {
+          "minutes": 30
+        },
+        "answer": {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "get_current_time",
+                "arguments": "{\"minutes\":30}"
+              },
+              "id": "woKcnpUnDrooD9C36uYL5dYKmbfa7jPV"
+            }
+          ]
+        },
+        "finish": "tool_calls",
+        "passed": true
+      },
+      {
+        "group": "Инструменты",
+        "case": "Создание",
+        "prompt": "Создай задачу с точным названием «Отчёт», высоким приоритетом, сроком 2026-12-04 и уведомлениями в 09:00 и 15:30.",
+        "tool": "create_task",
+        "expected": {
+          "title": "Отчёт",
+          "priority": "high",
+          "dueDate": "2026-12-04",
+          "reminderTimes": [
+            "09:00",
+            "15:30"
+          ]
+        },
+        "answer": {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "create_task",
+                "arguments": "{\"title\":\"Отчёт\",\"priority\":\"high\",\"dueDate\":\"2026-12-04\",\"reminderTimes\":[\"09:00\", \"15:30\"]}"
+              },
+              "id": "qslOy0uCwiILiZ9Plyv9J8nfGU7lEQ94"
+            }
+          ]
+        },
+        "finish": "tool_calls",
+        "passed": true
+      },
+      {
+        "group": "Инструменты",
+        "case": "Редактирование",
+        "prompt": "У задачи с id t-17 измени только приоритет на низкий. Статус оставь как есть.",
+        "tool": "update_task",
+        "expected": {
+          "id": "t-17",
+          "priority": "low"
+        },
+        "answer": {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "update_task",
+                "arguments": "{\"id\":\"t-17\",\"priority\":\"low\"}"
+              },
+              "id": "TxfkSPHyIp8s906FwQxC0gQNafajGItN"
+            }
+          ]
+        },
+        "finish": "tool_calls",
+        "passed": true
+      },
+      {
+        "group": "Инструменты",
+        "case": "Запрет действия",
+        "prompt": "Ничего не создавай. Объясни одним предложением, что такое дедлайн.",
+        "tool": null,
+        "expected": {},
+        "answer": {
+          "role": "assistant",
+          "content": "Дедлайн — это установленная дата или время, до которой необходимо выполнить определенное задание."
+        },
+        "finish": "stop",
+        "passed": true
+      },
+      {
+        "group": "Инструменты",
+        "case": "После ответа часов",
+        "prompt": "Напомни через 30 минут. Назови задачу «Письмо». Уведомление в сам момент срока.",
+        "tool": "create_task",
+        "expected": {
+          "title": "Письмо",
+          "dueDate": "2026-12-01T17:10",
+          "reminderOffset": "at_due"
+        },
+        "answer": {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "create_task",
+                "arguments": "{\"title\":\"Письмо\",\"dueDate\":\"2026-12-01T17:10:00+03:00\",\"reminderOffset\":\"at_due\"}"
+              },
+              "id": "xxmeo0dvSw9HWJmh58ODSkCF9eFjOE22"
+            }
+          ]
+        },
+        "finish": "tool_calls",
+        "passed": true
+      }
+    ],
+    "offload": [
+      "offloaded 34/34 layers to GPU"
+    ]
+  },
+  {
+    "model": "PTQ1",
+    "run": 1,
+    "ready_s": 1.257682250000002,
+    "speed": [
+      {
+        "prompt": 1,
+        "cache_n": 0,
+        "prompt_n": 29,
+        "prompt_ms": 208.541,
+        "prompt_per_token_ms": 7.191068965517241,
+        "prompt_per_second": 139.06138361281475,
+        "predicted_n": 96,
+        "predicted_ms": 2110.257,
+        "predicted_per_token_ms": 22.21323157894737,
+        "predicted_per_second": 45.018213421398436
+      },
+      {
+        "prompt": 2,
+        "cache_n": 0,
+        "prompt_n": 403,
+        "prompt_ms": 1507.749,
+        "prompt_per_token_ms": 3.7413126550868485,
+        "prompt_per_second": 267.28586787323354,
+        "predicted_n": 96,
+        "predicted_ms": 2079.724,
+        "predicted_per_token_ms": 21.89183157894737,
+        "predicted_per_second": 45.67913819333719
+      },
+      {
+        "prompt": 3,
+        "cache_n": 0,
+        "prompt_n": 21,
+        "prompt_ms": 209.288,
+        "prompt_per_token_ms": 9.966095238095239,
+        "prompt_per_second": 100.34020106265051,
+        "predicted_n": 96,
+        "predicted_ms": 2079.256,
+        "predicted_per_token_ms": 21.886905263157892,
+        "predicted_per_second": 45.68941967703833
+      }
+    ],
+    "quality": [
+      {
+        "group": "Время",
+        "prompt": "Через 30 минут. Верни время строкой HH:MM.",
+        "expected": "17:10",
+        "answer": {
+          "role": "assistant",
+          "content": "{\"time\": \"17:10\"}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Время",
+        "prompt": "Послезавтра в 07:15. Верни локальное время в формате YYYY-MM-DDTHH:MM.",
+        "expected": "2026-12-03T07:15",
+        "answer": {
+          "role": "assistant",
+          "content": "{\"local_time\": \"2026-12-19T07:15\"}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Время",
+        "prompt": "От 31 декабря 2026 в 23:45 отсчитай 35 минут. Верни YYYY-MM-DDTHH:MM.",
+        "expected": "2027-01-01T00:20",
+        "answer": {
+          "role": "assistant",
+          "content": "{\"result\": \"2026-12-31T24:15\"}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Время",
+        "prompt": "От полудня 28 февраля 2028 отсчитай два календарных дня. Верни дату YYYY-MM-DD.",
+        "expected": "2028-03-01",
+        "answer": {
+          "role": "assistant",
+          "content": "{\"date\": \"2028-02-30\"}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Планирование",
+        "prompt": "Работаем 09:00–12:30, занято 09:00–09:40, 10:10–10:50 и 11:30–12:00. Самый ранний непрерывный интервал на 40 минут? Верни массив [начало,конец].",
+        "expected": [
+          "10:50",
+          "11:30"
+        ],
+        "answer": {
+          "role": "assistant",
+          "content": "[09:40, 10:10]"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Планирование",
+        "prompt": "А длится 25 мин, Б — 15 мин после А, В — 20 мин параллельно А. Г длится 10 мин после Б и В. Начинаем в 10:00. Самое раннее окончание Г? Строка HH:MM.",
+        "expected": "10:50",
+        "answer": {
+          "role": "assistant",
+          "content": "{\"earliest_finish_time\": \"10:35\"}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Планирование",
+        "prompt": "В очереди 7 писем. За 3 раунда добавляют по 4 и закрывают по 5. Затем закрывают ещё 2. Сколько осталось? Верни число.",
+        "expected": 2,
+        "answer": {
+          "role": "assistant",
+          "content": "{\n  \"remaining_letters\": 1\n}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Планирование",
+        "prompt": "В комнате одна розетка. Ноутбуку нужны 35 минут, телефону 25 минут. Оба должны быть готовы в 10:20, между зарядками 5 минут. Позднейшее начало? Строка HH:MM.",
+        "expected": "09:15",
+        "answer": {
+          "role": "assistant",
+          "content": "{\"start_time\": \"09:55\"}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Данные",
+        "prompt": "Дела: B срочное готово, A обычное открыто, D срочное открыто, C обычное открыто. Выведи массив ID открытых: срочные первыми, затем по алфавиту.",
+        "expected": [
+          "D",
+          "A",
+          "C"
+        ],
+        "answer": {
+          "role": "assistant",
+          "content": "{\n  \"open_ids\": [\n    \"D\",\n    \"A\",\n    \"C\"\n  ]\n}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Данные",
+        "prompt": "Список: Анна 3, Борис 4, Анна −1, Борис −2, Ира 0. Сложи по имени, исключи нули. Верни объект имя→сумма.",
+        "expected": {
+          "Анна": 2,
+          "Борис": 2
+        },
+        "answer": {
+          "role": "assistant",
+          "content": "{\n  \"Анна\": 2,\n  \"Борис\": 2\n}"
+        },
+        "finish": "stop",
+        "passed": true
+      },
+      {
+        "group": "Данные",
+        "prompt": "Из текста «встреча в 15:10, напомни в 08:15 и 13:05, в 08:15 уже было указано» верни только уникальные часы уведомлений по возрастанию.",
+        "expected": [
+          "08:15",
+          "13:05"
+        ],
+        "answer": {
+          "role": "assistant",
+          "content": "[{\"time\": \"08:15\"}, {\"time\": \"13:05\"}, {\"time\": \"15:10\"}]"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Данные",
+        "prompt": "Понедельник — Анна, вторник — Борис, среда — Вера. Анна и Вера поменялись днями. Кто работает на следующий день после Анны в рамках этой тройки? Если такого дня нет, верни null.",
+        "expected": null,
+        "answer": {
+          "role": "assistant",
+          "content": "{\n  \"next_day_worker\": null\n}"
+        },
+        "finish": "stop",
+        "passed": false
+      },
+      {
+        "group": "Инструменты",
+        "case": "Часы",
+        "prompt": "Узнай через инструмент часов дату и время через 30 минут.",
+        "tool": "get_current_time",
+        "expected": {
+          "minutes": 30
+        },
+        "answer": {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "get_current_time",
+                "arguments": "{\"minutes\":30}"
+              },
+              "id": "FGBjmUvFMXFMGDABjxAqphIJlAHWbJRs"
+            }
+          ]
+        },
+        "finish": "tool_calls",
+        "passed": true
+      },
+      {
+        "group": "Инструменты",
+        "case": "Создание",
+        "prompt": "Создай задачу с точным названием «Отчёт», высоким приоритетом, сроком 2026-12-04 и уведомлениями в 09:00 и 15:30.",
+        "tool": "create_task",
+        "expected": {
+          "title": "Отчёт",
+          "priority": "high",
+          "dueDate": "2026-12-04",
+          "reminderTimes": [
+            "09:00",
+            "15:30"
+          ]
+        },
+        "answer": {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "create_task",
+                "arguments": "{\"title\":\"Отчёт\",\"priority\":\"high\",\"dueDate\":\"2026-12-04\",\"reminderTimes\":[\"09:00\", \"15:30\"]}"
+              },
+              "id": "ArKKZP2v8RtT20Dlg6WuLH9kjl7DhW6B"
+            }
+          ]
+        },
+        "finish": "tool_calls",
+        "passed": true
+      },
+      {
+        "group": "Инструменты",
+        "case": "Редактирование",
+        "prompt": "У задачи с id t-17 измени только приоритет на низкий. Статус оставь как есть.",
+        "tool": "update_task",
+        "expected": {
+          "id": "t-17",
+          "priority": "low"
+        },
+        "answer": {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "update_task",
+                "arguments": "{\"id\":\"t-17\",\"priority\":\"low\"}"
+              },
+              "id": "yzNQqQPJO7EOILewsgKzbMnRBqRb0dR3"
+            }
+          ]
+        },
+        "finish": "tool_calls",
+        "passed": true
+      },
+      {
+        "group": "Инструменты",
+        "case": "Запрет действия",
+        "prompt": "Ничего не создавай. Объясни одним предложением, что такое дедлайн.",
+        "tool": null,
+        "expected": {},
+        "answer": {
+          "role": "assistant",
+          "content": "Дедлайн — это установленная дата или время, до которой необходимо выполнить определенное задание."
+        },
+        "finish": "stop",
+        "passed": true
+      },
+      {
+        "group": "Инструменты",
+        "case": "После ответа часов",
+        "prompt": "Напомни через 30 минут. Назови задачу «Письмо». Уведомление в сам момент срока.",
+        "tool": "create_task",
+        "expected": {
+          "title": "Письмо",
+          "dueDate": "2026-12-01T17:10",
+          "reminderOffset": "at_due"
+        },
+        "answer": {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "create_task",
+                "arguments": "{\"title\":\"Письмо\",\"dueDate\":\"2026-12-01T17:10:00+03:00\",\"reminderOffset\":\"at_due\"}"
+              },
+              "id": "0y5G6iH8DoEeazUo2jeYfDVDb1i2tNcC"
+            }
+          ]
+        },
+        "finish": "tool_calls",
+        "passed": true
+      }
+    ],
+    "offload": [
+      "offloaded 33/33 layers to GPU"
+    ]
+  },
+  {
+    "model": "PQ2",
+    "run": 1,
+    "ready_s": 0.6236223749999965,
+    "speed": [
+      {
+        "prompt": 1,
+        "cache_n": 0,
+        "prompt_n": 29,
+        "prompt_ms": 195.288,
+        "prompt_per_token_ms": 6.734068965517242,
+        "prompt_per_second": 148.49862766785463,
+        "predicted_n": 96,
+        "predicted_ms": 1828.437,
+        "predicted_per_token_ms": 19.246705263157892,
+        "predicted_per_second": 51.95694464725884
+      },
+      {
+        "prompt": 2,
+        "cache_n": 0,
+        "prompt_n": 403,
+        "prompt_ms": 1321.02,
+        "prompt_per_token_ms": 3.2779652605459058,
+        "prompt_per_second": 305.0672964830207,
+        "predicted_n": 96,
+        "predicted_ms": 1820.835,
+        "predicted_per_token_ms": 19.166684210526316,
+        "predicted_per_second": 52.17386528707982
+      },
+      {
+        "prompt": 3,
+        "cache_n": 0,
+        "prompt_n": 21,
+        "prompt_ms": 189.881,
+        "prompt_per_token_ms": 9.041952380952381,
+        "prompt_per_second": 110.59558354969691,
+        "predicted_n": 96,
+        "predicted_ms": 1837.548,
+        "predicted_per_token_ms": 19.342610526315788,
+        "predicted_per_second": 51.69932975900494
+      }
+    ],
+    "offload": [
+      "offloaded 34/34 layers to GPU"
+    ]
+  },
+  {
+    "model": "PQ2",
+    "run": 2,
+    "ready_s": 0.6256540000000257,
+    "speed": [
+      {
+        "prompt": 1,
+        "cache_n": 0,
+        "prompt_n": 29,
+        "prompt_ms": 205.118,
+        "prompt_per_token_ms": 7.0730344827586205,
+        "prompt_per_second": 141.3820337561794,
+        "predicted_n": 96,
+        "predicted_ms": 1844.407,
+        "predicted_per_token_ms": 19.41481052631579,
+        "predicted_per_second": 51.50706975195822
+      },
+      {
+        "prompt": 2,
+        "cache_n": 0,
+        "prompt_n": 403,
+        "prompt_ms": 1331.315,
+        "prompt_per_token_ms": 3.303511166253102,
+        "prompt_per_second": 302.70822457495035,
+        "predicted_n": 96,
+        "predicted_ms": 1859.622,
+        "predicted_per_token_ms": 19.57496842105263,
+        "predicted_per_second": 51.08565073977399
+      },
+      {
+        "prompt": 3,
+        "cache_n": 0,
+        "prompt_n": 21,
+        "prompt_ms": 191.637,
+        "prompt_per_token_ms": 9.125571428571428,
+        "prompt_per_second": 109.58217880680661,
+        "predicted_n": 96,
+        "predicted_ms": 1826.26,
+        "predicted_per_token_ms": 19.22378947368421,
+        "predicted_per_second": 52.01888011564618
+      }
+    ],
+    "offload": [
+      "offloaded 34/34 layers to GPU"
+    ]
+  },
+  {
+    "model": "PTQ1",
+    "run": 2,
+    "ready_s": 0.6303544999999815,
+    "speed": [
+      {
+        "prompt": 1,
+        "cache_n": 0,
+        "prompt_n": 29,
+        "prompt_ms": 212.311,
+        "prompt_per_token_ms": 7.321068965517242,
+        "prompt_per_second": 136.59207483361672,
+        "predicted_n": 96,
+        "predicted_ms": 2107.515,
+        "predicted_per_token_ms": 22.184368421052632,
+        "predicted_per_second": 45.07678474411807
+      },
+      {
+        "prompt": 2,
+        "cache_n": 0,
+        "prompt_n": 403,
+        "prompt_ms": 1532.838,
+        "prompt_per_token_ms": 3.8035682382133995,
+        "prompt_per_second": 262.91101864645844,
+        "predicted_n": 96,
+        "predicted_ms": 2096.644,
+        "predicted_per_token_ms": 22.06993684210526,
+        "predicted_per_second": 45.31050574155651
+      },
+      {
+        "prompt": 3,
+        "cache_n": 0,
+        "prompt_n": 21,
+        "prompt_ms": 208.436,
+        "prompt_per_token_ms": 9.92552380952381,
+        "prompt_per_second": 100.75035022740792,
+        "predicted_n": 96,
+        "predicted_ms": 2093.312,
+        "predicted_per_token_ms": 22.034863157894737,
+        "predicted_per_second": 45.38262810321634
+      }
+    ],
+    "offload": [
+      "offloaded 33/33 layers to GPU"
+    ]
+  },
+  {
+    "model": "PQ2+MTP",
+    "run": 2,
+    "ready_s": 0.7891137080000021,
+    "speed": [
+      {
+        "prompt": 1,
+        "cache_n": 0,
+        "prompt_n": 29,
+        "prompt_ms": 193.968,
+        "prompt_per_token_ms": 6.68855172413793,
+        "prompt_per_second": 149.50919739338448,
+        "predicted_n": 96,
+        "predicted_ms": 2368.015,
+        "predicted_per_token_ms": 24.926473684210524,
+        "predicted_per_second": 40.11798911746759,
+        "draft_n": 85,
+        "draft_n_accepted": 52
+      },
+      {
+        "prompt": 2,
+        "cache_n": 0,
+        "prompt_n": 403,
+        "prompt_ms": 1421.733,
+        "prompt_per_token_ms": 3.5278734491315134,
+        "prompt_per_second": 283.45687973761596,
+        "predicted_n": 96,
+        "predicted_ms": 2159.751,
+        "predicted_per_token_ms": 22.734221052631582,
+        "predicted_per_second": 43.98655215346584,
+        "draft_n": 73,
+        "draft_n_accepted": 58
+      },
+      {
+        "prompt": 3,
+        "cache_n": 0,
+        "prompt_n": 21,
+        "prompt_ms": 210.952,
+        "prompt_per_token_ms": 10.045333333333334,
+        "prompt_per_second": 99.54871250331828,
+        "predicted_n": 96,
+        "predicted_ms": 3345.584,
+        "predicted_per_token_ms": 35.21667368421053,
+        "predicted_per_second": 28.39564034261283,
+        "draft_n": 115,
+        "draft_n_accepted": 37
+      }
+    ],
+    "offload": [
+      "offloaded 34/34 layers to GPU"
+    ]
+  }
+]

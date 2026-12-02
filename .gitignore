@@ -1,0 +1,17 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+.DS_Store
+*.tsbuildinfo
+
+# Local profiles, model downloads, backups and environment overrides
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+*.gguf
+*.untaskbackup
+__pycache__/

@@ -1,0 +1,272 @@
+import { t } from '../../lib/i18n';
+import { useEffect, useState } from 'react';
+
+import { Check } from 'lucide-react';
+
+import type { OnboardingNavProps } from './OnboardingFlow';
+import { cn } from '../../lib/utils';
+import { getUntask } from '../../lib/untask';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
+import { getCuratedModelsForProvider, buildModelOptions } from '../settings/ModelCatalogView';
+import {
+  SectionLabel,
+  StepNav,
+  useOnboardingAnimation,
+  useOnboardingEnterKey,
+} from './onboarding-shared';
+
+import type { ProviderType } from '../settings/ProviderSelector';
+
+type Provider = Exclude<ProviderType, 'compatible'>;
+
+const PROVIDER_OPTIONS: { value: Provider; label: string }[] = [
+  { value: 'openrouter', label: 'OpenRouter' },
+  { value: 'openai', label: 'OpenAI' },
+  { value: 'anthropic', label: 'Anthropic' },
+  { value: 'inception', label: 'Inception Labs' },
+  { value: 'bonsai', label: 'Bonsai' },
+  { value: 'ollama', label: 'Ollama' },
+];
+
+const PROVIDER_HINTS: Record<Provider, string> = {
+  openrouter: 'One key, many models. Get one at openrouter.ai.',
+  openai: 'API key from platform.openai.com.',
+  anthropic: 'API key from console.anthropic.com.',
+  inception: 'API key from platform.inceptionlabs.ai.',
+  bonsai: 'Use an installed Ternary Bonsai model on this Mac.',
+  ollama: 'Use an Ollama server on this Mac or at a custom URL.',
+};
+
+const PROVIDER_PLACEHOLDERS: Record<Provider, string> = {
+  openrouter: 'sk-or-...',
+  openai: 'sk-...',
+  anthropic: 'sk-ant-...',
+  inception: 'ink-...',
+  ollama: '',
+  bonsai: '',
+};
+
+type OnboardingProviderProps = {
+  onNext: (provider: Provider, keyOrUrl: string, modelId: string) => void;
+  onSkip: () => void;
+  nav: OnboardingNavProps;
+  isActive: boolean;
+};
+
+export const OnboardingProvider = ({ onNext, onSkip, nav, isActive }: OnboardingProviderProps) => {
+  const [provider, setProvider] = useState<Provider>('openrouter');
+  const [keyInput, setKeyInput] = useState('');
+  const [ollamaUrl, setOllamaUrl] = useState('http://localhost:11434');
+  const [selectedModelId, setSelectedModelId] = useState<string>('');
+  const [isValidating, setIsValidating] = useState(false);
+  const [validationState, setValidationState] = useState<'idle' | 'valid' | 'error'>('idle');
+  const [validationError, setValidationError] = useState('');
+  const { Wrapper, Card, staggerProps, cardProps } = useOnboardingAnimation(isActive);
+
+  const isOllama = provider === 'ollama';
+  const effectiveValue = isOllama ? ollamaUrl : keyInput;
+  const canValidate = !isOllama && keyInput.trim().length > 0;
+  const canContinue = selectedModelId.trim().length > 0 &&
+    (provider === 'bonsai' || effectiveValue.trim().length > 0);
+
+  useEffect(() => {
+    const models = getCuratedModelsForProvider(provider);
+    const defaultModel = models.find((m) => m.id === 'anthropic/claude-haiku-4-5') ?? models[0];
+    setSelectedModelId(defaultModel?.id ?? '');
+  }, [provider]);
+
+  useOnboardingEnterKey(
+    () => {
+      if (canContinue) {
+        onNext(provider, effectiveValue.trim(), selectedModelId);
+      }
+    },
+    isActive,
+  );
+
+  const handleProviderChange = (next: Provider) => {
+    setProvider(next);
+    setKeyInput('');
+    setValidationState('idle');
+    setValidationError('');
+    const models = getCuratedModelsForProvider(next);
+    const defaultModel = models.find((m) => m.id === 'anthropic/claude-haiku-4-5') ?? models[0];
+    setSelectedModelId(defaultModel?.id ?? '');
+  };
+
+  const handleValidate = async () => {
+    const key = keyInput.trim();
+    if (key.length === 0) return;
+
+    setIsValidating(true);
+    setValidationState('idle');
+    setValidationError('');
+
+    try {
+      const result = await getUntask().apiKeys.validate(provider, key);
+      if (result.valid) {
+        setValidationState('valid');
+      } else {
+        setValidationState('error');
+        setValidationError(result.error ?? t('Key appears to be invalid.'));
+      }
+    } catch (err) {
+      setValidationState('error');
+      setValidationError(err instanceof Error ? err.message : t('Validation failed.'));
+    } finally {
+      setIsValidating(false);
+    }
+  };
+
+  const handleContinue = () => {
+    onNext(provider, effectiveValue.trim(), selectedModelId);
+  };
+
+  return (
+    <Wrapper {...staggerProps} className="flex flex-col gap-2">
+      <Card {...cardProps} className="flex flex-col gap-1.5">
+        {PROVIDER_OPTIONS.map((opt) => (
+          <button
+            key={opt.value}
+            type="button"
+            onClick={() => handleProviderChange(opt.value)}
+            className={cn(
+              'rounded-md border border-dashed border-border/60 bg-background px-3 py-2 text-left transition-[background-color,color] outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px]',
+              provider === opt.value && 'border-solid border-foreground/40 bg-accent/30',
+            )}
+          >
+            <div className="flex items-center gap-2">
+              <span className="text-[13px] text-foreground">{opt.label}</span>
+              <span className="text-[11px] text-muted-foreground">{t(PROVIDER_HINTS[opt.value])}</span>
+            </div>
+          </button>
+        ))}
+      </Card>
+
+      <Card {...cardProps} className="rounded-md border border-dashed border-border/60 bg-background px-3 py-3">
+        {provider !== 'bonsai' && (
+          <>
+            <SectionLabel>{isOllama ? t('SERVER URL') : t('API KEY')}</SectionLabel>
+            <p className="mb-2 text-[11px] text-muted-foreground">
+              {isOllama ? t('When you send a message, the selected server receives the conversation, task context, note titles and attached content.') : t('When you send a message, the selected provider receives the conversation, task context, note titles and attached content, plus your assistant identity and memory.')}
+            </p>
+            {isOllama ? (
+              <>
+              <label htmlFor="onboarding-ollama-url" className="sr-only">
+                {t('Ollama server URL')}
+              </label>
+              <Input
+                id="onboarding-ollama-url"
+                type="text"
+                value={ollamaUrl}
+                onChange={(e) => setOllamaUrl(e.target.value)}
+                placeholder="http://localhost:11434"
+                className="h-8 text-[13px]"
+              />
+              </>
+            ) : (
+              <div className="flex gap-2">
+                <label htmlFor="onboarding-api-key" className="sr-only">
+                  {t('API key')}
+                </label>
+                <Input
+                  id="onboarding-api-key"
+                  type="password"
+                  value={keyInput}
+                  onChange={(e) => {
+                    setKeyInput(e.target.value);
+                    setValidationState('idle');
+                    setValidationError('');
+                  }}
+                  placeholder={PROVIDER_PLACEHOLDERS[provider]}
+                  className={cn(
+                    'h-8 flex-1 text-[13px]',
+                    validationState === 'valid' && 'border-green-500/50 dark:border-green-400/50',
+                    validationState === 'error' && 'border-destructive/50',
+                  )}
+                  autoComplete="off"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleValidate()}
+                  disabled={!canValidate || isValidating}
+                  className="h-8 border-dashed border-border/60 px-3 text-[12px]"
+                >
+                  {isValidating ? t('Checking...') : t('Validate')}
+                </Button>
+              </div>
+            )}
+            {validationState === 'valid' ? (
+              <p className="mt-1 flex items-center gap-1 text-[11px] text-green-500 dark:text-green-400">
+                <Check className="size-3" />
+                {t('Key is valid')}
+              </p>
+            ) : null}
+            {validationState === 'error' ? (
+              <p className="mt-1 text-[11px] text-destructive">{validationError}</p>
+            ) : null}
+          </>
+        )}
+
+        <div className="mt-3">
+          <SectionLabel>{t('MODEL')}</SectionLabel>
+          <label htmlFor="onboarding-model" className="sr-only">
+            {t('AI model')}
+          </label>
+          {isOllama ? (
+            <select
+              id="onboarding-model"
+              value={selectedModelId}
+              onChange={(e) => setSelectedModelId(e.target.value)}
+              className="h-8 w-full rounded-md border border-border bg-background px-2 text-[13px]"
+            >
+              <option value="" disabled>
+                {t('Select a model')}
+              </option>
+              <option value="llama3.1:8b">llama3.1:8b · 8B</option>
+              <option value="mistral:7b">mistral:7b · 7B</option>
+              <option value="qwen3:8b">qwen3:8b · 8B</option>
+              <option value="qwen3:14b">qwen3:14b · 14B</option>
+            </select>
+          ) : (
+            <select
+              id="onboarding-model"
+              value={selectedModelId}
+              onChange={(e) => setSelectedModelId(e.target.value)}
+              className="h-8 w-full rounded-md border border-border bg-background px-2 text-[13px]"
+            >
+              {buildModelOptions(provider, selectedModelId).map((group, idx) => (
+                'options' in group ? (
+                  <optgroup key={idx} label={group.label}>
+                    {group.options.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : (
+                  <option key={group.value} value={group.value}>
+                    {group.label}
+                  </option>
+                )
+              ))}
+            </select>
+          )}
+        </div>
+      </Card>
+
+      <Card {...cardProps} className="flex flex-col items-center gap-2 pt-3">
+        <StepNav
+          nav={nav}
+          onContinue={handleContinue}
+          continueDisabled={!canContinue}
+          onSkip={onSkip}
+          skipLabel={t('Skip for now')}
+        />
+      </Card>
+    </Wrapper>
+  );
+};

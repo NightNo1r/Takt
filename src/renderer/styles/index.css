@@ -1,0 +1,951 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ──────────────────────────────────────────────
+   Light mode (default base for shadcn compat)
+   ────────────────────────────────────────────── */
+:root {
+  --background: #F7F7F7;
+  --foreground: #171717;
+  --card: #F7F7F7;
+  --card-foreground: #171717;
+  --popover: #F7F7F7;
+  --popover-foreground: #171717;
+  --primary: #262626;
+  --primary-foreground: #F7F7F7;
+  --secondary: #F7F7F7;
+  --secondary-foreground: #262626;
+  --muted: #F7F7F7;
+  --muted-foreground: #636363;
+  --accent: #F1F1F1;
+  --accent-foreground: #262626;
+  --destructive: #DC2626;
+  --destructive-foreground: #F7F7F7;
+  --border: #E3E3E3;
+  --input: #E3E3E3;
+  --ring: #737373;
+  --radius: 0.375rem;
+  --editor-link: #0b65d9;
+  --editor-link-hover: #084ea8;
+  --foreground-muted: rgba(23, 23, 23, 0.25);
+}
+
+/* ──────────────────────────────────────────────
+   Dark mode (Takt default)
+   ────────────────────────────────────────────── */
+.dark {
+  --background: #161616;
+  --foreground: #F5F5F5;
+  --card: #161616;
+  --card-foreground: #F5F5F5;
+  --popover: #161616;
+  --popover-foreground: #F5F5F5;
+  --primary: #E5E5E5;
+  --primary-foreground: #161616;
+  --secondary: #161616;
+  --secondary-foreground: #F5F5F5;
+  --muted: #161616;
+  --muted-foreground: #999999;
+  --accent: #1E1E1E;
+  --accent-foreground: #F5F5F5;
+  --destructive: #7F1D1D;
+  --destructive-foreground: #F5F5F5;
+  --border: #2A2A2A;
+  --input: #2A2A2A;
+  --ring: #8A8A8A;
+  --editor-link: #7db4ff;
+  --editor-link-hover: #9bc7ff;
+  --foreground-muted: rgba(245, 245, 245, 0.35);
+}
+
+/* ──────────────────────────────────────────────
+   Bridge CSS vars to Tailwind v4 theme tokens
+   ────────────────────────────────────────────── */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-window: 0px;
+  --font-sans: var(
+    --ui-font-sans-stack,
+    "Geist", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif
+  );
+  --font-mono: var(
+    --ui-font-mono-stack,
+    "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace
+  );
+}
+
+/* ──────────────────────────────────────────────
+   Base styles
+   ────────────────────────────────────────────── */
+@layer base {
+  * {
+    @apply border-border outline-none;
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans;
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  #root {
+    border-radius: 0;
+    background: transparent;
+  }
+}
+
+/* Chat input placeholder in Geist Mono for terminal-prompt feel */
+[aria-label="Chat input"]::placeholder {
+  font-family: var(--font-mono);
+}
+
+/* Ensure BlockNote surfaces follow the app sans stack */
+.bn-default-styles {
+  font-family: var(--font-sans) !important;
+}
+
+/* ──────────────────────────────────────────────
+   Theme toggle: radial circle-reveal via View Transitions API.
+   The old snapshot stays put while the new theme expands
+   as a circle from the lamp icon (bottom-left).
+   ────────────────────────────────────────────── */
+::view-transition-old(root) {
+  animation: none;
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  animation: theme-circle-reveal 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+  z-index: 9999;
+}
+
+@keyframes theme-circle-reveal {
+  from {
+    clip-path: circle(0% at 9% 97%);
+  }
+  to {
+    clip-path: circle(150% at 9% 97%);
+  }
+}
+
+/* ──────────────────────────────────────────────
+   Electron window chrome
+   ────────────────────────────────────────────── */
+.drag-region {
+  -webkit-app-region: drag;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Hide scrollbars while preserving scroll behavior */
+#root * {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+#root *::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* ──────────────────────────────────────────────
+   Override BlockNote's blue selection outline with monochrome
+   ────────────────────────────────────────────── */
+.bn-block-content.ProseMirror-selectednode > *,
+.ProseMirror-selectednode > .bn-block-content > * {
+  outline: 2px solid var(--ring) !important;
+  border-radius: 2px !important;
+}
+
+/* Notes view: keep editor surface flush with app background */
+.untask-notes-editor {
+  min-height: 100%;
+  cursor: text;
+  --untask-notes-inline-gutter: clamp(20px, 3vw, 32px);
+  --untask-notes-left-rail-space: 27px;
+  --untask-notes-handle-size: 18px;
+  --untask-editor-chrome-hover-bg: color-mix(in srgb, var(--accent) 55%, transparent);
+  --untask-editor-chrome-icon: color-mix(in srgb, var(--muted-foreground) 45%, transparent);
+}
+
+.untask-notes-editor .bn-container {
+  --bn-colors-editor-background: transparent;
+  background-color: transparent;
+  min-height: 100%;
+  padding: 8px var(--untask-notes-inline-gutter) 18px;
+}
+
+.untask-notes-editor .bn-editor,
+.untask-notes-editor .bn-root,
+.untask-notes-editor .bn-default-styles {
+  background-color: transparent !important;
+}
+
+.untask-notes-editor .bn-editor {
+  min-height: 100%;
+  cursor: text;
+  font-size: 14px;
+  line-height: 1.45;
+  padding: 0 var(--untask-notes-left-rail-space) 0 var(--untask-notes-left-rail-space);
+}
+
+.untask-notes-editor .bn-block-outer {
+  border-radius: 6px;
+  transition: background-color 120ms ease;
+}
+
+.untask-notes-editor .bn-block-outer:hover {
+  background-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+/* Notes view: compact heading sizes (industrial, not document-editor) */
+.untask-notes-editor .bn-block-content[data-content-type="heading"] {
+  font-size: 1.1rem !important;
+  font-weight: 600 !important;
+  line-height: 1.3 !important;
+}
+
+.untask-notes-editor .bn-block-content[data-content-type="heading"][data-level="2"] {
+  font-size: 1.0rem !important;
+}
+
+.untask-notes-editor .bn-block-content[data-content-type="heading"][data-level="3"] {
+  font-size: 0.95rem !important;
+}
+
+.untask-notes-editor .bn-block-content[data-content-type="heading"][data-level="4"],
+.untask-notes-editor .bn-block-content[data-content-type="heading"][data-level="5"],
+.untask-notes-editor .bn-block-content[data-content-type="heading"][data-level="6"] {
+  font-size: 0.875rem !important;
+}
+
+/* Compact side menu icons (drag handle) */
+.untask-notes-editor .bn-side-menu {
+  align-items: center;
+  display: flex;
+  gap: 0;
+  justify-content: center;
+  min-width: 0;
+  padding: 0;
+  width: var(--untask-notes-handle-size);
+}
+
+.untask-notes-editor .bn-side-menu :is(.mantine-UnstyledButton-root:not(.mantine-Menu-item), .bn-button) svg {
+  height: 13px !important;
+  width: 13px !important;
+  color: var(--untask-editor-chrome-icon) !important;
+  transition: color 150ms ease;
+}
+
+.untask-notes-editor .bn-side-menu :is(.mantine-UnstyledButton-root, .bn-button) {
+  align-items: center;
+  background-color: transparent;
+  border: none;
+  border-radius: 4px;
+  display: inline-flex;
+  height: var(--untask-notes-handle-size);
+  justify-content: center;
+  min-width: var(--untask-notes-handle-size);
+  padding: 0 !important;
+  transition: background-color 150ms ease;
+  width: var(--untask-notes-handle-size);
+}
+
+.untask-notes-editor .bn-side-menu :is(.mantine-UnstyledButton-root, .bn-button):hover {
+  background-color: var(--untask-editor-chrome-hover-bg);
+}
+
+.untask-notes-editor .bn-side-menu :is(.mantine-UnstyledButton-root, .bn-button):hover svg {
+  color: color-mix(in srgb, var(--muted-foreground) 80%, transparent) !important;
+}
+
+/* Notes: hide the side-menu add button (+), keep only drag handle control */
+.untask-notes-editor .bn-side-menu :is(.mantine-UnstyledButton-root, .bn-button):has([data-test="dragHandleAdd"]) {
+  display: none !important;
+}
+
+/* Side menu heights aligned to reduced heading sizes */
+.untask-notes-editor .bn-side-menu[data-block-type="heading"][data-level="1"] {
+  height: 34px !important;
+}
+
+.untask-notes-editor .bn-side-menu[data-block-type="heading"][data-level="2"] {
+  height: 30px !important;
+}
+
+.untask-notes-editor .bn-side-menu[data-block-type="heading"][data-level="3"] {
+  height: 28px !important;
+}
+
+/* BlockNote drag preview is rendered outside the notes container.
+   Override heading sizing there too so dragged headings match editor scale. */
+.bn-drag-preview [data-content-type="heading"] {
+  --level: 1.1rem !important;
+}
+
+.bn-drag-preview [data-content-type="heading"][data-level="2"] {
+  --level: 1.0rem !important;
+}
+
+.bn-drag-preview [data-content-type="heading"][data-level="3"] {
+  --level: 0.95rem !important;
+}
+
+.bn-drag-preview [data-content-type="heading"][data-level="4"],
+.bn-drag-preview [data-content-type="heading"][data-level="5"],
+.bn-drag-preview [data-content-type="heading"][data-level="6"] {
+  --level: 0.875rem !important;
+}
+
+.bn-drag-preview [data-prev-level="1"] {
+  --prev-level: 1.1rem !important;
+}
+
+.bn-drag-preview [data-prev-level="2"] {
+  --prev-level: 1.0rem !important;
+}
+
+.bn-drag-preview [data-prev-level="3"] {
+  --prev-level: 0.95rem !important;
+}
+
+.bn-drag-preview [data-prev-level="4"],
+.bn-drag-preview [data-prev-level="5"],
+.bn-drag-preview [data-prev-level="6"] {
+  --prev-level: 0.875rem !important;
+}
+
+.bn-drag-preview .bn-block-outer[data-prev-type="heading"] > .bn-block > .bn-block-content {
+  font-size: var(--prev-level) !important;
+  font-weight: 600 !important;
+  line-height: 1.25 !important;
+}
+
+/* Link toolbar and contextual chrome in notes editor */
+.untask-notes-editor .bn-link-toolbar,
+.untask-notes-editor .bn-table-handle {
+  border: 1px solid var(--untask-editor-chrome-border) !important;
+  background-color: color-mix(in srgb, var(--popover) 92%, transparent) !important;
+  box-shadow: 0 6px 20px -16px rgba(0, 0, 0, 0.5) !important;
+}
+
+.untask-editor-toolbar {
+  border: 1px solid var(--untask-editor-chrome-border) !important;
+  box-shadow: 0 8px 22px -18px rgba(0, 0, 0, 0.5);
+}
+
+.untask-editor-slash-menu {
+  border: 1px solid var(--untask-editor-chrome-border) !important;
+  box-shadow: 0 12px 28px -18px rgba(0, 0, 0, 0.58);
+}
+
+.untask-editor-slash-item {
+  border: 1px solid transparent;
+}
+
+.untask-editor-slash-item:hover {
+  border-color: color-mix(in srgb, var(--ring) 30%, transparent);
+}
+
+.untask-editor-context-menu,
+.untask-editor-file-menu {
+  border: 1px solid var(--untask-editor-chrome-border) !important;
+}
+
+/* Ariakit-backed block menus (drag handle / table / colors) tuned to app chrome */
+.bn-ariakit .bn-menu-dropdown,
+.bn-ariakit .bn-ak-menu,
+.bn-ariakit .bn-table-handle-menu,
+.bn-ariakit .bn-color-picker-dropdown {
+  min-width: 188px;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent) !important;
+  border-radius: 6px !important;
+  background-color: color-mix(in srgb, var(--popover) 94%, transparent) !important;
+  box-shadow: 0 12px 30px -20px rgba(0, 0, 0, 0.65) !important;
+  padding: 4px !important;
+}
+
+.bn-ariakit .bn-menu-item,
+.bn-ariakit .bn-ak-menu-item {
+  border-radius: 4px !important;
+  color: color-mix(in srgb, var(--muted-foreground) 90%, transparent);
+  font-size: 12px !important;
+  line-height: 1.15;
+  padding: 7px 8px !important;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.bn-ariakit .bn-menu-item:hover,
+.bn-ariakit .bn-menu-item[data-active-item],
+.bn-ariakit .bn-ak-menu-item:hover,
+.bn-ariakit .bn-ak-menu-item[data-active-item],
+.bn-ariakit .bn-ak-menu-item[aria-selected="true"],
+.bn-ariakit .bn-menu-item[aria-selected="true"] {
+  background-color: color-mix(in srgb, var(--accent) 92%, transparent) !important;
+  color: var(--foreground) !important;
+}
+
+.bn-ariakit .bn-ak-group-label {
+  color: color-mix(in srgb, var(--muted-foreground) 72%, transparent);
+  font-size: 10px !important;
+  letter-spacing: 0.08em;
+  padding: 5px 8px 3px !important;
+  text-transform: uppercase;
+}
+
+.bn-ariakit .bn-ak-separator {
+  border-color: color-mix(in srgb, var(--border) 72%, transparent) !important;
+  margin: 4px 2px !important;
+}
+
+.bn-ariakit .bn-color-picker-dropdown {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.bn-ariakit .bn-drag-handle-menu > .bn-menu-item:first-child {
+  color: color-mix(in srgb, var(--destructive) 80%, var(--muted-foreground));
+}
+
+.bn-ariakit .bn-drag-handle-menu > .bn-menu-item:first-child:hover,
+.bn-ariakit .bn-drag-handle-menu > .bn-menu-item:first-child[data-active-item] {
+  background-color: color-mix(in srgb, var(--destructive) 14%, transparent) !important;
+  color: var(--destructive) !important;
+}
+
+/* Checklist controls: replace native browser checkbox look with app-native chrome */
+:is(.untask-notes-editor, .untask-task-editor) .bn-block-content[data-content-type="checkListItem"] > div:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+}
+
+:is(.untask-notes-editor, .untask-task-editor) .bn-block-content[data-content-type="checkListItem"] > div > input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin: 0 8px 0 4px !important;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 3px;
+  background-color: color-mix(in srgb, var(--background) 68%, var(--accent));
+  cursor: pointer;
+  position: relative;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+:is(.untask-notes-editor, .untask-task-editor) .bn-block-content[data-content-type="checkListItem"] > div > input[type="checkbox"]:hover {
+  border-color: color-mix(in srgb, var(--ring) 32%, var(--border));
+  background-color: color-mix(in srgb, var(--accent) 84%, var(--background));
+}
+
+:is(.untask-notes-editor, .untask-task-editor) .bn-block-content[data-content-type="checkListItem"] > div > input[type="checkbox"]:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 2px;
+}
+
+:is(.untask-notes-editor, .untask-task-editor) .bn-block-content[data-content-type="checkListItem"] > div > input[type="checkbox"]:active {
+  transform: scale(0.96);
+}
+
+:is(.untask-notes-editor, .untask-task-editor) .bn-block-content[data-content-type="checkListItem"] > div > input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 6px;
+  height: 3px;
+  border-left: 1.7px solid var(--background);
+  border-bottom: 1.7px solid var(--background);
+  transform: rotate(-45deg) scale(0);
+  transform-origin: center;
+  transition: transform 120ms ease;
+}
+
+:is(.untask-notes-editor, .untask-task-editor) .bn-block-content[data-content-type="checkListItem"] > div > input[type="checkbox"]:checked {
+  background-color: var(--foreground);
+  border-color: color-mix(in srgb, var(--foreground) 72%, var(--border));
+}
+
+:is(.untask-notes-editor, .untask-task-editor) .bn-block-content[data-content-type="checkListItem"] > div > input[type="checkbox"]:checked::after {
+  transform: rotate(-45deg) scale(1);
+}
+
+/* File panel upload control: keep native behavior, align visual language */
+.bn-ariakit .bn-file-input {
+  width: 100%;
+  border: 1px dashed color-mix(in srgb, var(--border) 82%, transparent) !important;
+  border-radius: 5px !important;
+  background-color: color-mix(in srgb, var(--accent) 56%, transparent) !important;
+  color: color-mix(in srgb, var(--muted-foreground) 90%, transparent) !important;
+  font-size: 12px !important;
+  line-height: 1.15;
+  padding: 7px 8px !important;
+}
+
+.bn-ariakit .bn-file-input::file-selector-button {
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 4px;
+  background-color: color-mix(in srgb, var(--background) 84%, transparent);
+  color: var(--foreground);
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  margin-right: 8px;
+  padding: 4px 8px;
+  text-transform: uppercase;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.bn-ariakit .bn-file-input:hover::file-selector-button {
+  background-color: color-mix(in srgb, var(--accent) 90%, var(--background));
+  border-color: color-mix(in srgb, var(--ring) 24%, var(--border));
+}
+
+/* Code block language selector: avoid default browser select chrome */
+:is(.untask-notes-editor, .untask-task-editor) .bn-block-content[data-content-type="codeBlock"] > div > select {
+  -webkit-appearance: none;
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  border-radius: 4px;
+  background-color: rgba(0, 0, 0, 0.32) !important;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    calc(100% - 10px) calc(50% - 1px),
+    calc(100% - 6px) calc(50% - 1px);
+  background-repeat: no-repeat;
+  background-size: 4px 4px;
+  color: rgba(245, 245, 245, 0.9) !important;
+  font-family: var(--font-mono);
+  font-size: 10px !important;
+  letter-spacing: 0.04em;
+  padding: 3px 18px 3px 7px !important;
+  top: 6px !important;
+  left: 12px !important;
+}
+
+:is(.untask-notes-editor, .untask-task-editor) .bn-block-content[data-content-type="codeBlock"]:hover > div > select,
+:is(.untask-notes-editor, .untask-task-editor) .bn-block-content[data-content-type="codeBlock"] > div > select:focus-visible {
+  opacity: 0.95 !important;
+}
+
+/* ──────────────────────────────────────────────
+   File blocks: compact, industrial style
+   ────────────────────────────────────────────── */
+
+/* File placeholder button (before file is attached) */
+[data-file-block] .bn-add-file-button {
+  background-color: var(--accent) !important;
+  color: var(--muted-foreground) !important;
+  padding: 8px 10px !important;
+  gap: 6px !important;
+  border: 1px dashed var(--border) !important;
+  border-radius: 4px !important;
+  font-size: 12px !important;
+}
+
+/* Hover for add-button and file-name row */
+.bn-editor[contenteditable="true"] [data-file-block] .bn-add-file-button:hover,
+[data-file-block] .bn-file-name-with-icon:hover,
+.ProseMirror-selectednode .bn-file-name-with-icon {
+  background-color: var(--accent) !important;
+}
+
+/* The file name + icon row */
+[data-file-block] .bn-file-name-with-icon {
+  gap: 6px !important;
+  padding: 6px 8px !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 4px !important;
+  align-items: center !important;
+  cursor: pointer !important;
+}
+
+/* Shrink the file icon */
+[data-file-block] .bn-file-icon {
+  width: 16px !important;
+  height: 16px !important;
+  flex-shrink: 0 !important;
+  opacity: 0.5;
+}
+
+/* File name text */
+[data-file-block] .bn-file-name {
+  font-family: var(--font-mono) !important;
+  font-size: 12px !important;
+  color: var(--foreground) !important;
+  opacity: 0.7;
+  line-height: 1.2 !important;
+  margin: 0 !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Resize handles: theme-aware */
+[data-file-block] .bn-resize-handle {
+  background-color: var(--foreground) !important;
+  border-color: var(--background) !important;
+}
+
+/* ──────────────────────────────────────────────
+   Task body editor: compact BlockNote variant
+   ────────────────────────────────────────────── */
+.untask-task-editor .bn-container {
+  --bn-colors-editor-background: transparent;
+  background-color: transparent;
+}
+
+.untask-task-editor .bn-editor,
+.untask-task-editor .bn-root,
+.untask-task-editor .bn-default-styles {
+  background-color: transparent !important;
+}
+
+.untask-task-editor .bn-editor {
+  cursor: text;
+  font-size: 13px;
+  padding: 0;
+}
+
+/* Hide drag handles in compact task context */
+.untask-task-editor .bn-side-menu {
+  display: none !important;
+}
+
+/* Compact heading sizes for task notes */
+.untask-task-editor .bn-block-content[data-content-type="heading"] {
+  font-size: 1.05rem !important;
+  font-weight: 600 !important;
+  line-height: 1.3 !important;
+}
+
+.untask-task-editor .bn-block-content[data-content-type="heading"][data-level="2"] {
+  font-size: 0.95rem !important;
+}
+
+.untask-task-editor .bn-block-content[data-content-type="heading"][data-level="3"],
+.untask-task-editor .bn-block-content[data-content-type="heading"][data-level="4"],
+.untask-task-editor .bn-block-content[data-content-type="heading"][data-level="5"],
+.untask-task-editor .bn-block-content[data-content-type="heading"][data-level="6"] {
+  font-size: 0.9rem !important;
+}
+
+/* Reduce block outer margins for compact layout */
+.untask-task-editor .bn-block-outer {
+  margin: 0 !important;
+}
+
+/* Shared inline-link treatment for note and task editors */
+.untask-notes-editor .bn-inline-content a,
+.untask-task-editor .bn-inline-content a {
+  color: var(--editor-link) !important;
+  text-decoration-line: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+  text-decoration-color: color-mix(in srgb, var(--editor-link) 72%, transparent);
+  border-radius: 2px;
+  transition:
+    color 120ms ease,
+    text-decoration-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.untask-notes-editor .bn-inline-content a:hover,
+.untask-task-editor .bn-inline-content a:hover {
+  color: var(--editor-link-hover) !important;
+  text-decoration-color: var(--editor-link-hover);
+  background-color: color-mix(in srgb, var(--editor-link) 14%, transparent);
+}
+
+.untask-notes-editor .bn-inline-content a:focus-visible,
+.untask-task-editor .bn-inline-content a:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 2px;
+  background-color: color-mix(in srgb, var(--editor-link) 18%, transparent);
+}
+
+/* ──────────────────────────────────────────────
+   Thinking shimmer — gradient glide across text
+   ────────────────────────────────────────────── */
+.thinking-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--muted-foreground) 0%,
+    var(--foreground) 40%,
+    var(--muted-foreground) 80%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  opacity: 0.4;
+  animation: thinking-shimmer 2.8s ease-in-out infinite;
+}
+
+@keyframes thinking-shimmer {
+  0%   { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+/* ──────────────────────────────────────────────
+   Onboarding: virtual-scroll architecture
+   A persistent dashed thread line runs the full
+   height of the scrollable column, visible only
+   in the gaps between step content blocks.
+   Mirrors the website's .sections-wrap pattern.
+   ────────────────────────────────────────────── */
+
+/* The tall column that holds all steps and gets translateY'd */
+.onboarding-column {
+  position: relative;
+  /* Mask computed by JS; hides line except in gaps between content blocks */
+  --thread-mask: linear-gradient(to bottom, transparent, transparent);
+}
+
+.onboarding-column::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 5px,
+    var(--border) 5px,
+    var(--border) 9px
+  );
+  pointer-events: none;
+  z-index: 0;
+  -webkit-mask-image: var(--thread-mask);
+  mask-image: var(--thread-mask);
+}
+
+/* Each step section — full viewport height, flex-centered */
+.onboarding-section {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  overflow: hidden;
+}
+
+/* Content block covers the dashed line (same as website's [data-thread-content]) */
+.onboarding-content {
+  position: relative;
+  z-index: 1;
+  background: var(--background);
+}
+
+/* Checkpoint dot — completion indicator at the end of the thread */
+@keyframes onboarding-checkpoint-pulse {
+  0%   { transform: scale(1); opacity: 0.5; }
+  100% { transform: scale(3); opacity: 0; }
+}
+
+.onboarding-checkpoint-ring {
+  animation: onboarding-checkpoint-pulse 0.8s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes onboarding-done-fade-up {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.onboarding-done-message {
+  opacity: 0;
+  animation: onboarding-done-fade-up 0.4s cubic-bezier(0.4, 0, 0.2, 1) 0.35s forwards;
+}
+
+/* ──────────────────────────────────────────────
+   Task navigation pulse — transient "you are here" signal
+   when navigating to a task via search or subtask breadcrumb.
+   ────────────────────────────────────────────── */
+@keyframes task-navigate-pulse {
+  0%   { background-color: color-mix(in srgb, var(--foreground) 8%, transparent); }
+  100% { background-color: transparent; }
+}
+
+.task-navigated {
+  animation: task-navigate-pulse 1.2s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+/* Drag and drop: force grabbing cursor on everything during active drag */
+body.cursor-grabbing,
+body.cursor-grabbing * {
+  cursor: grabbing !important;
+}
+
+/* Panel resize: custom unfold-horizontal cursor from Lucide */
+.cursor-resize-horizontal {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 12h6'/%3E%3Cpath d='M8 12H2'/%3E%3Cpath d='M12 2v2'/%3E%3Cpath d='M12 8v2'/%3E%3Cpath d='M12 14v2'/%3E%3Cpath d='M12 20v2'/%3E%3Cpath d='m19 15 3-3-3-3'/%3E%3Cpath d='m5 9-3 3 3 3'/%3E%3C/svg%3E") 12 12, col-resize;
+}
+
+body.cursor-col-resize,
+body.cursor-col-resize * {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 12h6'/%3E%3Cpath d='M8 12H2'/%3E%3Cpath d='M12 2v2'/%3E%3Cpath d='M12 8v2'/%3E%3Cpath d='M12 14v2'/%3E%3Cpath d='M12 20v2'/%3E%3Cpath d='m19 15 3-3-3-3'/%3E%3Cpath d='m5 9-3 3 3 3'/%3E%3C/svg%3E") 12 12, col-resize !important;
+}
+
+@keyframes field-changed-pulse {
+  0%   { background-color: color-mix(in srgb, var(--foreground) 12%, transparent); }
+  100% { background-color: transparent; }
+}
+
+.field-changed-pulse {
+  animation: field-changed-pulse 400ms ease-out forwards;
+  border-radius: 2px;
+}
+
+/* ──────────────────────────────────────────────
+   Chat markdown: scoped styles for AI responses
+   ────────────────────────────────────────────── */
+.chat-markdown {
+  font-size: 14px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.chat-markdown p {
+  margin: 4px 0;
+  white-space: pre-wrap;
+}
+
+.chat-markdown p:first-child { margin-top: 0; }
+.chat-markdown p:last-child  { margin-bottom: 0; }
+
+.chat-md-list {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.chat-md-list li {
+  margin: 2px 0;
+}
+
+.chat-md-list-ordered {
+  list-style-type: decimal;
+}
+
+.chat-md-inline-code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background-color: color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+
+pre.chat-md-code-block {
+  margin: 6px 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background-color: color-mix(in srgb, var(--foreground) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.chat-md-code-block-code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.chat-md-blockquote {
+  margin: 6px 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid color-mix(in srgb, var(--border) 80%, transparent);
+  color: var(--muted-foreground);
+}
+
+.chat-md-link {
+  color: var(--muted-foreground);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: color-mix(in srgb, var(--muted-foreground) 50%, transparent);
+  transition: color 120ms ease;
+}
+
+.chat-md-link:hover {
+  color: var(--foreground);
+}
+
+.chat-md-hr {
+  border: none;
+  border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+  margin: 8px 0;
+}
+
+.chat-md-table-flat {
+  margin: 4px 0;
+}
+
+.chat-md-table-header {
+  margin-bottom: 2px;
+}
+
+.chat-md-table-cell + .chat-md-table-cell::before {
+  content: " / ";
+  color: var(--muted-foreground);
+  opacity: 0.5;
+}
+
+/* Respect prefers-reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+  .task-navigated,
+  .field-changed-pulse {
+    animation: none;
+  }
+  .onboarding-checkpoint-ring,
+  .onboarding-done-message {
+    animation: none !important;
+    opacity: 1;
+  }
+}

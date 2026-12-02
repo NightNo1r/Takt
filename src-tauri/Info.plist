@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>Sync dated tasks in both directions with the Takt calendar in your chosen account when you enable sync.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>Sync tasks with the Takt list in Apple Reminders when you enable sync.</string>
+  <key>NSRemindersUsageDescription</key><string>Sync tasks with your Takt list in Apple Reminders.</string>
+</dict></plist>

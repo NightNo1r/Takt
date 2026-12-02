@@ -1,0 +1,541 @@
+[
+  {
+    "name": "create_task",
+    "description": "Create a new task. Use when the user asks to add, create, or capture a task, todo, or action item. Title must be concrete and actionable (e.g., \"Call Acme about invoice\"). If the request is vague, ask for clarification instead. Always set priority — don't leave it as none. High: due today/tomorrow, urgent commitments, user said urgent/ASAP. Medium: due this week, meaningful but not time-critical. Low: no deadline, nice-to-have. If unsure, default to medium. Optional: dueDate (date \"2026-02-17\" or date+time \"2026-02-17T14:30\"), tags (string array for categorization), parentId, status, recurrence (e.g., \"daily\", \"weekly\", \"monthly\", \"every monday\", \"every 2 weeks\"). To create subtasks, first create the parent task, then use its returned ID as parentId. Never use placeholder IDs.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "inbox",
+            "active",
+            "in_progress",
+            "waiting",
+            "review",
+            "done",
+            "cancelled",
+            "someday"
+          ],
+          "type": "string"
+        },
+        "priority": {
+          "enum": [
+            "none",
+            "low",
+            "medium",
+            "high"
+          ],
+          "type": "string"
+        },
+        "today": {
+          "type": "boolean"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dueDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Resolve relative dates with get_current_time. Use a date for a day alone, or a local ISO datetime for a specific time."
+        },
+        "plannedDate": {
+          "type": ["string", "null"],
+          "description": "When to work on the task. This can be earlier than its deadline. Resolve against get_current_time and use a local ISO date or datetime."
+        },
+        "dueType": {
+          "enum": [
+            "hard",
+            "soft",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recurrence": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recurrenceSourceId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reminderOffset": {
+          "enum": [
+            "at_due",
+            "15m",
+            "1h",
+            "1d",
+            "off",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "order": {
+          "type": "number"
+        },
+        "reminderIntervalMinutes": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "maximum": 10080,
+          "description": "Repeat notifications on this open task until completion. Every two hours = 120. Independent of task recurrence and due date. Set null to disable."
+        },
+        "reminderRules": {
+          "type": "array",
+          "description": "Independent alerts, combined with the deadline and interval. Before uses minutes before due; interval repeats every N minutes until done; absolute uses an ISO datetime; daily uses local HH:MM; weekly adds ISO weekdays (Monday=1); monthly adds day 1..31. Updating this array replaces the additional rules.",
+          "items": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": {
+              "kind": {"type":"string","enum":["before","interval","absolute","daily","weekly","monthly"]},
+              "minutes": {"type":"integer","minimum":0},
+              "at": {"type":"string"},
+              "time": {"type":"string"},
+              "weekdays": {"type":"array","items":{"type":"integer","minimum":1,"maximum":7}},
+              "day": {"type":"integer","minimum":1,"maximum":31}
+            },
+            "additionalProperties": false
+          }
+        },
+        "reminderTimes": {
+          "type": "array",
+          "description": "Optional local HH:MM notification times on the due date. Use for several reminders on one task.",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "update_task",
+    "description": "Update an existing task. Use when the user wants to change a task title, priority, due date, status, tags, notes, or recurrence. Requires the task id. dueDate supports date \"2026-02-17\" or date+time \"2026-02-17T14:30\". recurrence accepts rules like \"daily\", \"weekly\", \"monthly\", \"every monday\", \"every 2 weeks\". Set recurrence to null to remove. tags is a string array — provide the full array to replace all tags. Convenience options: add_tags/remove_tags to mutate tags without replacing the full list. High-risk changes (rewriting completed tasks) trigger confirmation. Provide only the fields that need changing.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "inbox",
+            "active",
+            "in_progress",
+            "waiting",
+            "review",
+            "done",
+            "cancelled",
+            "someday"
+          ],
+          "type": "string"
+        },
+        "priority": {
+          "enum": [
+            "none",
+            "low",
+            "medium",
+            "high"
+          ],
+          "type": "string"
+        },
+        "today": {
+          "type": "boolean"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dueDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Resolve relative dates with get_current_time. Use a date for a day alone, or a local ISO datetime for a specific time."
+        },
+        "plannedDate": {
+          "type": ["string", "null"],
+          "description": "When to work on the task. This can be earlier than its deadline. Resolve against get_current_time and use a local ISO date or datetime."
+        },
+        "dueType": {
+          "enum": [
+            "hard",
+            "soft",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recurrence": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recurrenceSourceId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reminderOffset": {
+          "enum": [
+            "at_due",
+            "15m",
+            "1h",
+            "1d",
+            "off",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "order": {
+          "type": "number"
+        },
+        "add_tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "remove_tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reminderIntervalMinutes": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "maximum": 10080,
+          "description": "Repeat notifications on this open task until completion. Every two hours = 120. Independent of task recurrence and due date. Set null to disable."
+        },
+        "reminderRules": {
+          "type": "array",
+          "description": "Independent alerts, combined with the deadline and interval. Before uses minutes before due; interval repeats every N minutes until done; absolute uses an ISO datetime; daily uses local HH:MM; weekly adds ISO weekdays (Monday=1); monthly adds day 1..31. Updating this array replaces the additional rules.",
+          "items": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": {
+              "kind": {"type":"string","enum":["before","interval","absolute","daily","weekly","monthly"]},
+              "minutes": {"type":"integer","minimum":0},
+              "at": {"type":"string"},
+              "time": {"type":"string"},
+              "weekdays": {"type":"array","items":{"type":"integer","minimum":1,"maximum":7}},
+              "day": {"type":"integer","minimum":1,"maximum":31}
+            },
+            "additionalProperties": false
+          }
+        },
+        "reminderTimes": {
+          "type": "array",
+          "description": "Optional local HH:MM notification times on the due date. Use for several reminders on one task.",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "complete_task",
+    "description": "Mark a task as done. Use when the user says a task is finished, completed, or done. Requires the task id. If the task has active subtasks, set completeChildren=true only after explicit confirmation. Undoable via undo_last_action.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "completeChildren": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "delete_task",
+    "description": "Permanently delete a task. Use only when the user explicitly asks to delete or remove a task. Always requires confirmation before execution. If deleting a parent with active subtasks, set cascade=true only after explicit confirmation. This is destructive and not undoable. Requires the task id.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "cascade": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_tasks",
+    "description": "Search and filter the full task list, or retrieve a single task by ID. Use when you need to find a task beyond the top-15 visible in context, or when resolving a user's natural-language reference to a task ID. Pass id to look up one task. Accepts optional filters: status, includeTerminal, priority, tag (case-insensitive partial match on any tag), today, search (case-insensitive title substring), limit (default 20). Returns array of task summaries with IDs.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "inbox",
+            "active",
+            "in_progress",
+            "waiting",
+            "review",
+            "done",
+            "cancelled",
+            "someday"
+          ],
+          "type": "string"
+        },
+        "includeTerminal": {
+          "type": "boolean"
+        },
+        "priority": {
+          "enum": [
+            "none",
+            "low",
+            "medium",
+            "high"
+          ],
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "today": {
+          "type": "boolean"
+        },
+        "search": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_notes",
+    "description": "List all notes with titles and dates. Use when you need to find a note by topic, or when the user asks about something that might be in their notes.",
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "read_note",
+    "description": "Read a specific note by ID. If noteId is omitted, reads the most recent active note. Check the Notes section in context first to pick the right note. If note content is already attached in the system prompt, use it directly instead of calling this tool.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "noteId": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "edit_note",
+    "description": "Edit a note. If noteId is omitted, edits the most recent active note. Use action=append to add text, action=replace to update one specific section, and action=rewrite to replace the full document.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "enum": [
+            "append",
+            "replace",
+            "rewrite"
+          ],
+          "type": "string"
+        },
+        "noteId": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "replacement": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "update_memory",
+    "description": "Update a section of your Memory. Adds new knowledge or replaces existing entries in the specified section. Keep entries atomic (one fact per line). If the section doesn't exist, it's created. Announce what you're saving to the user. If Memory exceeds 8000 tokens, you'll get a warning to consolidate.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "section": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "merge",
+            "replace"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "section",
+        "content"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "undo_last_action",
+    "description": "Undo the most recent AI task mutation, or a specific task event by id. Use when the user says \"undo\", \"revert\", or \"that was wrong\". Without taskEventId, reverts the latest AI-initiated change. With taskEventId, reverts that specific event. Not all events are undoable.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "taskEventId": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "emit_chips",
+    "description": "Attach interactive response chips to your current message. This is the ONLY way to present tappable options — never write options as text bullets or numbered lists. Chips let the user answer with a tap instead of typing. Call AFTER writing your text, not instead of it. 2-4 chips when used. Only emit chips at genuine decision points, not after routine actions.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "chips": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "responseText": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "chips"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_current_time",
+    "description": "Read the Mac's current local time. For a relative deadline, call this first. For tomorrow use days=1. For in 30 minutes use minutes=30. Use targetDate for a day alone, targetDateTime for an elapsed duration.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "integer",
+          "description": "Signed number of local calendar days from today, default 0."
+        },
+        "minutes": {
+          "type": "integer",
+          "description": "Signed elapsed minutes after the calendar-day shift, default 0."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+]

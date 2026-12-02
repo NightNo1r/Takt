@@ -1,0 +1,6 @@
+{
+  "identifier": "desktop",
+  "description": "Local Takt windows can subscribe to native events and drag the title bar.",
+  "windows": ["main","quick-add"],
+  "permissions": ["allow-call","core:event:allow-listen","core:event:allow-unlisten","core:window:allow-start-dragging"]
+}

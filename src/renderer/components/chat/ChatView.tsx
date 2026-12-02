@@ -1,0 +1,739 @@
+import { t, useLanguage, getLocale } from "../../lib/i18n";
+import { resolveTaskNavigationView } from '../layout/taskNavigation';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AlertTriangle, Check, ChevronRight, Image as ImageIcon, Loader2, Undo2, X } from 'lucide-react';
+import type { ChipAction, TurnStep } from '../../../types/chat';
+import { ChatMarkdown } from './ChatMarkdown';
+import { ChatTaskResults } from './ChatTaskCard';
+import { SNAPPY, heightVariants } from '../../lib/animation';
+import { cn } from '../../lib/utils';
+import { getUntask } from '../../lib/untask';
+import { useAppStore } from '../../stores/appStore';
+import { useTaskStore } from '../../stores/taskStore';
+import { useToastStore } from '../../stores/toastStore';
+import { TaktPulse } from '../TaktPulse';
+import {
+  selectChatError,
+  selectChatIsSending,
+  selectChatLastStreamError,
+  selectChatMessages,
+  selectChatSelectedModelId,
+  selectFocusMessageId,
+  useChatStore,
+} from '../../stores/chat';
+import { Button } from '../ui/button';
+import { NoteContextBar } from './NoteContextBar';
+
+const formatTimestamp = (createdAt: string | null): string => {
+  if (!createdAt) {
+    return '';
+  }
+
+  const parsed = new Date(createdAt);
+  if (Number.isNaN(parsed.getTime())) {
+    return '';
+  }
+
+  return new Intl.DateTimeFormat(getLocale(), {
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(parsed);
+};
+
+const toolStatusIcon = (status: string) => {
+  switch (status) {
+    case 'running':
+      return <Loader2 className="size-3 animate-spin text-muted-foreground" aria-hidden="true" />;
+    case 'success':
+      return <Check className="size-3 text-emerald-400" aria-hidden="true" />;
+    case 'error':
+      return <X className="size-3 text-destructive" aria-hidden="true" />;
+    case 'confirmation_required':
+      return <AlertTriangle className="size-3 text-amber-400" aria-hidden="true" />;
+    default:
+      return <Loader2 className="size-3 animate-spin text-muted-foreground" aria-hidden="true" />;
+  }
+};
+
+type ThinkingStepProps = {
+  content: string;
+};
+
+const ThinkingStep = ({ content }: ThinkingStepProps) => {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => setExpanded(!expanded)}
+        className="flex items-center gap-1 text-muted-foreground/30 hover:text-muted-foreground/50 transition-colors"
+      >
+        <ChevronRight
+          aria-hidden="true"
+          className={cn(
+            'size-2.5 transition-transform duration-150',
+            expanded && 'rotate-90',
+          )}
+        />
+        <span className="font-mono text-[10px] uppercase tracking-[0.08em]">
+          {t("Reasoning")}
+        </span>
+      </button>
+      <AnimatePresence initial={false}>
+        {expanded ? (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+            className="overflow-hidden"
+          >
+            <div className="mt-1.5 ml-1.5 border-l border-border/30 pl-3 whitespace-pre-wrap text-[11px] leading-relaxed text-muted-foreground/40">
+              {content}
+            </div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+    </div>
+  );
+};
+
+// Only show tool steps for mutation tools — read-only tools (list_tasks, get_task, etc.) are hidden
+const VISIBLE_TOOL_NAMES = new Set([
+  'create_task',
+  'update_task',
+  'complete_task',
+  'delete_task',
+  'edit_note',
+  'update_memory',
+  'undo_last_action',
+]);
+
+const isVisibleToolStep = (step: Extract<TurnStep, { kind: 'tool' }>): boolean => {
+  // Always show steps that need user action
+  if (step.status === 'confirmation_required') return true;
+  if (step.actionCard?.lifecycle === 'pending') return true;
+  // Always show errors
+  if (step.status === 'error') return true;
+  // Show mutation tools, hide read-only
+  return VISIBLE_TOOL_NAMES.has(step.toolName);
+};
+
+type ToolStepProps = {
+  step: Extract<TurnStep, { kind: 'tool' }>;
+  onUndo: (taskEventId?: string) => void;
+  onApprove: (actionId: string) => void;
+  onReject: (actionId: string) => void;
+};
+
+const ToolStep = ({ step, onUndo, onApprove, onReject }: ToolStepProps) => {
+  const card = step.actionCard;
+  const raw = step.summary && step.status !== 'running' ? step.summary : step.description;
+  // Native action messages contain the task title verbatim. Translate only their fixed text.
+  const completed = /^(Task created|Task updated|Task completed|Task deleted): ([\s\S]+)\.$/.exec(raw);
+  const proposed = /^(Create task|update|delete|complete) “([\s\S]+)”\.$/.exec(raw);
+  let caption = t(raw);
+  if (completed) {
+    caption = t(completed[1] + ': {title}.', { title: completed[2] });
+  } else if (proposed) {
+    caption = t(proposed[1] + ' “{title}”.', { title: proposed[2] });
+  } else if (step.toolName === 'edit_note' && raw.startsWith('Updated ')) {
+    caption = t('Updated {title}', { title: raw.slice('Updated '.length) });
+  } else if (raw === step.toolName) {
+    caption = t(step.toolName.replaceAll('_', ' '));
+  }
+  const [resolving, setResolving] = useState<'approved' | 'rejected' | null>(null);
+
+  // Optimistic lifecycle: local click state takes priority over store
+  const isPending = card?.lifecycle === 'pending' && !resolving;
+  const isExecuted =
+    resolving === 'approved' ||
+    card?.lifecycle === 'executed' ||
+    (!card?.lifecycle && step.status === 'success');
+  const isUndone = card?.lifecycle === 'undone';
+
+  // Show approval/rejection badge for cards that were user-resolved
+  const showApprovedBadge = resolving === 'approved' || (card?.lifecycle === 'executed' && Boolean(card?.actionId));
+  const showRejectedBadge = resolving === 'rejected' || card?.lifecycle === 'rejected';
+
+  return (
+    <div className={cn(
+      'flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs',
+      step.status === 'error' ? 'border-destructive/30 bg-destructive/5' :
+        (step.status === 'confirmation_required' && !resolving) ? 'border-border/60 bg-card/40' :
+          isUndone ? 'border-muted-foreground/20 bg-muted/10 opacity-60' :
+            'border-border/60 bg-card/40',
+    )}>
+      <div className="mt-0.5 shrink-0">
+        {toolStatusIcon(isUndone ? 'success' : resolving ? 'success' : step.status)}
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm text-foreground/90">
+          {caption}
+        </p>
+        {isPending && card?.riskLevel && card.riskLevel !== 'low' ? (
+          <p className="mt-0.5 text-[10px] text-muted-foreground/60">
+            {t("Requires confirmation")}
+          </p>
+        ) : null}
+        {isUndone ? (
+          <p className="mt-0.5 text-muted-foreground/60 italic">{t("Undone")}</p>
+        ) : null}
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        {isPending && card?.actionId ? (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => {
+                if (card.actionId) {
+                  setResolving('approved');
+                  onApprove(card.actionId);
+                }
+              }}
+            >
+              <Check className="size-3" aria-hidden="true" />
+              {t("Approve")}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              aria-label={t('Reject')}
+              onClick={() => {
+                if (card.actionId) {
+                  setResolving('rejected');
+                  onReject(card.actionId);
+                }
+              }}
+            >
+              <X className="size-3" aria-hidden="true" />
+            </Button>
+          </>
+        ) : null}
+
+        {showApprovedBadge ? (
+          <span className="flex items-center gap-1 text-[10px] text-emerald-400/70">
+            <Check className="size-2.5" aria-hidden="true" />
+            {t("Approved")}
+          </span>
+        ) : null}
+
+        {showRejectedBadge ? (
+          <span className="text-[10px] text-muted-foreground/50">
+            {t("Rejected")}
+          </span>
+        ) : null}
+
+        {isExecuted && card?.undoable && card?.taskEventId ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => onUndo(card.taskEventId)}
+            className="shrink-0"
+          >
+            <Undo2 className="size-3" aria-hidden="true" />
+            {t("Undo")}
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+};
+
+type StreamingIndicatorProps = {
+  prefersReducedMotion: boolean;
+  phase?: 'sending' | 'thinking';
+  isOllama?: boolean;
+};
+
+const StreamingIndicator = ({ prefersReducedMotion, phase, isOllama }: StreamingIndicatorProps) => {
+  const [showLoadingModel, setShowLoadingModel] = useState(false);
+
+  useEffect(() => {
+    if (phase !== 'sending' || !isOllama) {
+      setShowLoadingModel(false);
+      return;
+    }
+
+    const timer = setTimeout(() => setShowLoadingModel(true), 2000);
+    return () => clearTimeout(timer);
+  }, [phase, isOllama]);
+
+  let label: string;
+  let ariaLabel: string;
+  if (phase === 'sending' && showLoadingModel) {
+    label = t('Loading model\u2026');
+    ariaLabel = t('Loading model');
+  } else if (phase === 'sending') {
+    label = t('Sending\u2026');
+    ariaLabel = t('Sending message');
+  } else {
+    label = t('Thinking\u2026');
+    ariaLabel = t('Takt is thinking');
+  }
+
+  return (
+    <div className="py-0.5 pl-1" role="status" aria-label={ariaLabel}>
+      <span
+        className={cn(
+          'font-mono text-[11px] tracking-normal',
+          prefersReducedMotion ? 'text-muted-foreground/40' : 'thinking-shimmer',
+        )}
+      >
+        {label}
+      </span>
+      <span className="sr-only">{ariaLabel}</span>
+    </div>
+  );
+};
+
+type ChipBarProps = {
+  chips: ChipAction[];
+  disabled: boolean;
+  onChipClick: (chip: ChipAction) => void;
+};
+
+const ChipBar = ({ chips, disabled, onChipClick }: ChipBarProps) => {
+  if (chips.length === 0) return null;
+
+  return (
+    <div className="flex flex-wrap gap-1.5 pt-1">
+      {chips.map((chip, index) => (
+        <button
+          key={`${chip.label}-${index}`}
+          type="button"
+          disabled={disabled}
+          onClick={() => onChipClick(chip)}
+          className={cn(
+            'rounded-full border px-2.5 py-1 text-xs font-medium transition-colors duration-150',
+            disabled
+              ? 'cursor-default border-border/30 text-muted-foreground/40'
+              : 'border-border/60 text-muted-foreground hover:border-foreground/40 hover:text-foreground active:bg-foreground/5',
+          )}
+        >
+          {chip.label}
+        </button>
+      ))}
+    </div>
+  );
+};
+
+const ProactiveBadge = () => (
+  <span className="self-start rounded-full border border-border/60 bg-card/70 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-muted-foreground/70">
+    {t("Proactive reminder")}
+  </span>
+);
+
+export const SUGGESTIONS = [
+  { label: 'Create a task', prefill: 'Create a task: ' },
+  { label: "What's due today?", prefill: "What's due today?" },
+  { label: 'Summarize my week', prefill: 'Summarize my week' },
+] as const;
+
+type EmptyStateProps = {
+  onSend: (message: string) => void;
+};
+
+const EmptyState = ({ onSend }: EmptyStateProps) => (
+  <div className="flex h-full flex-col items-center justify-center gap-4 px-4">
+    <TaktPulse size={36} className="text-muted-foreground" />
+    <p className="max-w-[260px] text-center text-xs leading-relaxed text-muted-foreground/50">
+      {t("Your personal assistant. Asks before acting, double-checks risky changes, and remembers what matters — even after chats are cleared.")}
+    </p>
+    <div className="flex flex-wrap items-center justify-center gap-2">
+      {SUGGESTIONS.map((suggestion) => (
+        <button
+          key={suggestion.label}
+          type="button"
+          onClick={() => onSend(t(suggestion.prefill))}
+          className="rounded-full border border-border/60 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+        >
+          {t(suggestion.label)}
+        </button>
+      ))}
+    </div>
+  </div>
+);
+
+type ChatViewProps = {
+  onSuggestionClick?: (prefill: string) => void;
+};
+
+export const ChatView = ({ onSuggestionClick }: ChatViewProps) => {
+  const language = useLanguage();
+  const messages = useChatStore(selectChatMessages);
+  const isSending = useChatStore(selectChatIsSending);
+  const error = useChatStore(selectChatError);
+  const lastStreamError = useChatStore(selectChatLastStreamError);
+  const focusMessageId = useChatStore(selectFocusMessageId);
+  const selectedModelId = useChatStore(selectChatSelectedModelId);
+
+  const undoAction = useChatStore((state) => state.undoAction);
+  const approvePendingAction = useChatStore((state) => state.approvePendingAction);
+  const rejectPendingAction = useChatStore((state) => state.rejectPendingAction);
+  const retryLastFailedMessage = useChatStore((state) => state.retryLastFailedMessage);
+  const clearFocusMessageId = useChatStore((state) => state.clearFocusMessageId);
+
+  const setView = useAppStore((state) => state.setView);
+  const selectTask = useTaskStore((state) => state.selectTask);
+  const allTasks = useTaskStore((state) => state.tasks);
+
+  const handleTaskCardClick = useCallback((taskId: string) => {
+    const task = allTasks.find((t) => t.id === taskId);
+    if (!task) {
+      useToastStore.getState().showToast(t('Task no longer exists'));
+      return;
+    }
+
+    setView(resolveTaskNavigationView(task));
+
+    selectTask(taskId);
+    useAppStore.getState().peekChatOverlay();
+  }, [allTasks, setView, selectTask]);
+
+  const prefersReducedMotion = useReducedMotion();
+  const lastAnimatedIdRef = useRef<string | null>(null);
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const isNearBottomRef = useRef(true);
+
+  const SCROLL_THRESHOLD = 80;
+
+  const scrollToBottom = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (el) {
+      isNearBottomRef.current =
+        el.scrollHeight - el.scrollTop - el.clientHeight < SCROLL_THRESHOLD;
+    }
+  }, []);
+
+  // Scroll to bottom on mount (when chat view opens)
+  useLayoutEffect(() => {
+    scrollToBottom();
+  }, [scrollToBottom]);
+
+  const [isOllama, setIsOllama] = useState(false);
+
+  // Refresh selected model when provider changes (handles switching from OpenRouter to Ollama)
+  useEffect(() => {
+    let cancelled = false;
+
+    const refreshModel = async () => {
+      try {
+        const selected = await getUntask().chat.getSelectedModel();
+        if (cancelled) return;
+        if (selected?.modelId) {
+          useChatStore.setState({ selectedModelId: selected.modelId });
+        }
+      } catch {
+        // Best-effort refresh
+      }
+    };
+
+    void refreshModel();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // The backend owns model startup. Opening a chat only needs the provider for display.
+  useEffect(() => {
+    let cancelled = false;
+    getUntask().settings.get('ai_provider').then(provider => {
+      if (!cancelled) { setIsOllama(provider === 'ollama'); }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [selectedModelId]);
+
+  // Auto-scroll when messages change (new messages or streaming tokens)
+  useEffect(() => {
+    if (isNearBottomRef.current) {
+      scrollToBottom();
+    }
+  }, [messages, isSending, scrollToBottom]);
+
+  useEffect(() => {
+    if (!focusMessageId) {
+      return;
+    }
+
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+
+    const target = container.querySelector<HTMLElement>(
+      `[data-chat-message-id="${CSS.escape(focusMessageId)}"]`,
+    );
+
+    if (!target) {
+      return;
+    }
+
+    target.scrollIntoView({
+      block: 'center',
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+    });
+    clearFocusMessageId();
+  }, [focusMessageId, messages, prefersReducedMotion, clearFocusMessageId]);
+
+  const handleApprove = useCallback(
+    (actionId: string) => {
+      void approvePendingAction(actionId);
+    },
+    [approvePendingAction],
+  );
+
+  const sendMessage = useChatStore((state) => state.sendMessage);
+
+  const handleChipClick = useCallback(
+    (_messageId: string, chip: ChipAction) => {
+      const text = (chip.responseText ?? chip.label).trim();
+      if (text.length === 0) return;
+      void sendMessage(text);
+    },
+    [sendMessage],
+  );
+
+  const renderedMessages = useMemo(
+    () => {
+      const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
+      const lastAssistantMessageId = [...messages].reverse().find((m) => m.role === 'assistant')?.id ?? null;
+
+      return messages.map((message) => {
+        const isAssistant = message.role === 'assistant';
+        const timestamp = formatTimestamp(message.createdAt);
+        const hasSteps = isAssistant && message.steps.length > 0;
+        const isPendingAssistantPlaceholder =
+          isAssistant &&
+          Boolean(message.isStreaming) &&
+          !hasSteps &&
+          message.content.trim().length === 0;
+
+        const isLatest = message.id === lastMessageId;
+        const shouldAnimate = isLatest && message.id !== lastAnimatedIdRef.current;
+
+        if (shouldAnimate) {
+          lastAnimatedIdRef.current = message.id;
+        }
+
+        return (
+          <motion.article
+            key={message.id}
+            data-chat-message-id={message.id}
+            initial={shouldAnimate ? { opacity: 0, y: 8 } : false}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{
+              duration: prefersReducedMotion ? 0.05 : 0.15,
+              ease: 'easeOut',
+            }}
+            className={cn(
+              'flex w-full flex-col gap-1.5',
+              isAssistant ? 'items-start' : 'items-end',
+            )}
+          >
+            {isAssistant && hasSteps ? (
+              <div className="flex w-full max-w-[88%] items-start gap-2">
+                <TaktPulse size={16} className="mt-0.5 shrink-0 text-muted-foreground/40" />
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  {message.origin === 'proactive' ? <ProactiveBadge /> : null}
+                  {message.steps.map((step, index) => {
+                    if (step.kind === 'thinking') {
+                      // Only show reasoning disclosure after streaming is done
+                      if (message.isStreaming) return null;
+                      return (
+                        <ThinkingStep
+                          key={`thinking-${index}`}
+                          content={step.content}
+                        />
+                      );
+                    }
+
+                    if (step.kind === 'text') {
+                      return (
+                        <div
+                          key={`text-${index}`}
+                          className="rounded-xl border border-border bg-card/80 px-3 py-2 text-sm"
+                        >
+                          <ChatMarkdown content={step.content} />
+                        </div>
+                      );
+                    }
+
+                    if (step.kind === 'tool') {
+                      // Hide emit_chips and read-only tool steps
+                      if (step.toolName === 'emit_chips') return null;
+                      if (!isVisibleToolStep(step)) return null;
+
+                      return (
+                        <ToolStep
+                          key={step.toolCallId || `tool-${index}`}
+                          step={step}
+                          onUndo={(taskEventId) => {
+                            void undoAction(taskEventId);
+                          }}
+                          onApprove={handleApprove}
+                          onReject={(actionId) => {
+                            void rejectPendingAction(actionId);
+                          }}
+                        />
+                      );
+                    }
+
+                    if (step.kind === 'task_results') {
+                      return (
+                        <ChatTaskResults
+                          key={`tasks-${index}`}
+                          tasks={step.tasks}
+                          onTaskClick={handleTaskCardClick}
+                        />
+                      );
+                    }
+
+                    return null;
+                  })}
+
+                  {Boolean(message.isStreaming) && (
+                    <StreamingIndicator prefersReducedMotion={Boolean(prefersReducedMotion)} phase={message.streamPhase} isOllama={isOllama} />
+                  )}
+
+                  {message.chips && message.chips.length > 0 ? (
+                    <ChipBar
+                      chips={message.chips}
+                      disabled={message.id !== lastAssistantMessageId || isSending}
+                      onChipClick={(chip) => handleChipClick(message.id, chip)}
+                    />
+                  ) : null}
+                </div>
+              </div>
+            ) : isAssistant && isPendingAssistantPlaceholder ? (
+              <div className="flex w-full max-w-[88%] items-center gap-2">
+                <TaktPulse size={16} className="shrink-0 text-muted-foreground/40" />
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  {message.origin === 'proactive' ? <ProactiveBadge /> : null}
+                  <StreamingIndicator prefersReducedMotion={Boolean(prefersReducedMotion)} phase={message.streamPhase} isOllama={isOllama} />
+                </div>
+              </div>
+            ) : isAssistant ? (
+              <div className="flex w-full max-w-[88%] items-start gap-2">
+                <TaktPulse size={16} className="mt-0.5 shrink-0 text-muted-foreground/40" />
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  {message.origin === 'proactive' ? <ProactiveBadge /> : null}
+                  <div
+                    className={cn(
+                      'rounded-xl border px-3 py-2 text-sm',
+                      'border-border bg-card/80 text-foreground',
+                    )}
+                  >
+                    <ChatMarkdown content={message.content} />
+                  </div>
+                  {message.chips && message.chips.length > 0 ? (
+                    <ChipBar
+                      chips={message.chips}
+                      disabled={message.id !== lastAssistantMessageId || isSending}
+                      onChipClick={(chip) => handleChipClick(message.id, chip)}
+                    />
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              <div className="max-w-[88%] rounded-xl border border-border/70 bg-secondary px-3 py-2 text-sm text-secondary-foreground">
+                <p className="whitespace-pre-wrap">{message.content}</p>
+              </div>
+            )}
+
+            {/* Image attachment indicator for history messages */}
+            {!isAssistant && message.imageCount && message.imageCount > 0 && (
+              <span className="flex items-center gap-1 px-1 text-[10px] text-muted-foreground/60">
+                <ImageIcon className="size-2.5" aria-hidden="true" />
+                {t(message.imageCount === 1 ? '{n} image attached' : '{n} images attached', { n: message.imageCount })}
+              </span>
+            )}
+
+            {timestamp ? (
+              <time className={cn(
+                "px-1 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-muted-foreground/80",
+                isAssistant && "ml-6",
+              )}>
+                {timestamp}
+              </time>
+            ) : null}
+          </motion.article>
+        );
+      });
+    },
+    [language, messages, isSending, undoAction, handleApprove, rejectPendingAction, handleChipClick, prefersReducedMotion, isOllama, handleTaskCardClick],
+  );
+
+  return (
+    <div className="mx-auto flex h-full w-full max-w-3xl flex-col gap-3">
+      <AnimatePresence>
+        {error ? (
+          <motion.div
+            key="chat-error"
+            variants={heightVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            transition={SNAPPY}
+            style={{ overflow: 'hidden' }}
+          >
+            <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              <div className="min-w-0">
+                <p className="whitespace-pre-wrap break-words">{error}</p>
+                {lastStreamError ? (
+                  <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.06em] text-destructive/80">
+                    {lastStreamError.code.replaceAll('_', ' ')}
+                  </p>
+                ) : null}
+              </div>
+              {lastStreamError?.retryable ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => {
+                    void retryLastFailedMessage();
+                  }}
+                  className="shrink-0"
+                >
+                  {t("Retry last message")}
+                </Button>
+              ) : null}
+            </div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+
+      <NoteContextBar onSuggestionClick={onSuggestionClick} />
+
+      <div ref={scrollContainerRef} onScroll={handleScroll} role="log" aria-live="polite" aria-relevant="additions" className="flex-1 space-y-4 overflow-y-auto pr-1 py-3">
+        {renderedMessages.length > 0 ? (
+          renderedMessages
+        ) : (
+          <EmptyState
+            onSend={(msg) => void sendMessage(msg)}
+          />
+        )}
+
+      </div>
+
+
+    </div>
+  );
+};

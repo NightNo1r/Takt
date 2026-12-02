@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Takt",
+  "version": "1.0.0",
+  "identifier": "dev.takt.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [
+      { "label": "main", "create": false, "dragDropEnabled": false, "title": "Takt", "width": 680, "height": 720, "minWidth": 620, "minHeight": 600, "titleBarStyle": "Overlay", "hiddenTitle": true, "center": true },
+      { "label": "quick-add", "create": false, "url": "quick-add.html", "title": "Takt · Quick Add", "width": 600, "height": 60, "resizable": false, "decorations": false, "transparent": true, "alwaysOnTop": true, "visibleOnAllWorkspaces": true, "skipTaskbar": true, "visible": false, "focus": false, "center": true }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: untask-file:; media-src 'self' blob: untask-file:; font-src 'self' data:; connect-src ipc: http://ipc.localhost 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "category": "Productivity",
+    "copyright": "Includes MIT-licensed code from Untask Contributors",
+    "resources": {
+      "../LICENSE": "LICENSE",
+      "../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt",
+      "../scripts/takt": "cli/takt",
+      "../scripts/install-cli.py": "cli/install-cli.py",
+      "../skills/takt-cli/SKILL.md": "skills/takt-cli/SKILL.md",
+      "../scripts/install-bonsai.sh": "install-bonsai.sh"
+    },
+    "icon": ["icons/icon.png","icons/icon.icns"],
+    "macOS": { "minimumSystemVersion": "14.0", "signingIdentity": "-", "entitlements": "Entitlements.plist" }
+  }
+}

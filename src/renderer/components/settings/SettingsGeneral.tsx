@@ -1,0 +1,398 @@
+import { t } from '../../lib/i18n';
+import { LanguageSwitch } from '../LanguageSwitch';
+import { useCallback, useEffect, useState } from 'react';
+
+import type { DockMode, UiScale } from '../../../types/ipc';
+import { getUntask } from '../../lib/untask';
+import {
+  MONO_FONT_OPTIONS,
+  SANS_FONT_OPTIONS,
+  TYPOGRAPHY_PRESET_OPTIONS,
+  getMonoFontLabel,
+  getSansFontLabel,
+  getTypographySelectionFromPreset,
+  parseMonoFontId,
+  parseSansFontId,
+  type TypographyPresetId,
+} from '../../lib/typography';
+import { useTypography } from '../providers/TypographyProvider';
+import { SegmentedControl } from './SegmentedControl';
+import { SettingsRow } from './SettingsRow';
+import { SettingsSection } from './SettingsSection';
+import { SettingsSelect } from './SettingsSelect';
+
+type SettingsGeneralProps = {
+  setError: (error: string | null) => void;
+  setNotice: (notice: string | null) => void;
+};
+
+export const SettingsGeneral = ({ setError, setNotice }: SettingsGeneralProps) => {
+  const typography = useTypography();
+
+  const [launchAtLoginEnabled, setLaunchAtLoginEnabled] = useState(false);
+  const [launchAtLoginApplied, setLaunchAtLoginApplied] = useState(false);
+  const [launchAtLoginError, setLaunchAtLoginError] = useState<string | null>(null);
+  const [isLoadingLaunchAtLogin, setIsLoadingLaunchAtLogin] = useState(false);
+  const [isSavingLaunchAtLogin, setIsSavingLaunchAtLogin] = useState(false);
+  const [dockMode, setDockModeState] = useState<DockMode>('normal');
+  const [isLoadingDockMode, setIsLoadingDockMode] = useState(false);
+  const [isSavingDockMode, setIsSavingDockMode] = useState(false);
+  const [isSavingTypography, setIsSavingTypography] = useState(false);
+  const [uiScale, setUiScaleState] = useState<UiScale>('default');
+  const [isLoadingUiScale, setIsLoadingUiScale] = useState(false);
+  const [isSavingUiScale, setIsSavingUiScale] = useState(false);
+
+  const loadLaunchAtLogin = useCallback(async () => {
+    try {
+      setIsLoadingLaunchAtLogin(true);
+      setLaunchAtLoginError(null);
+      const result = await getUntask().app.getLaunchAtLogin();
+      setLaunchAtLoginEnabled(result.enabled);
+      setLaunchAtLoginApplied(result.applied);
+      if (result.error) {
+        setLaunchAtLoginError(result.error);
+      }
+    } catch (loadError) {
+      setLaunchAtLoginError(
+        loadError instanceof Error ? loadError.message : t('Failed to load launch-at-login settings.'),
+      );
+    } finally {
+      setIsLoadingLaunchAtLogin(false);
+    }
+  }, []);
+
+  const loadDockMode = useCallback(async () => {
+    try {
+      setIsLoadingDockMode(true);
+      setError(null);
+      const result = await getUntask().app.getDockMode();
+      setDockModeState(result.mode);
+    } catch (loadError) {
+      setError(
+        loadError instanceof Error ? loadError.message : t('Failed to load dock mode setting.'),
+      );
+    } finally {
+      setIsLoadingDockMode(false);
+    }
+  }, [setError]);
+
+  const loadUiScale = useCallback(async () => {
+    try {
+      setIsLoadingUiScale(true);
+      setError(null);
+      const result = await getUntask().app.getUiScale();
+      setUiScaleState(result.scale);
+    } catch (loadError) {
+      setError(
+        loadError instanceof Error ? loadError.message : t('Failed to load UI scale setting.'),
+      );
+    } finally {
+      setIsLoadingUiScale(false);
+    }
+  }, [setError]);
+
+  useEffect(() => {
+    void loadLaunchAtLogin();
+    void loadDockMode();
+    void loadUiScale();
+  }, [loadLaunchAtLogin, loadDockMode, loadUiScale]);
+
+  const handleLaunchAtLoginChange = useCallback(
+    async (value: 'on' | 'off') => {
+      const nextEnabled = value === 'on';
+      const previousEnabled = launchAtLoginEnabled;
+
+      setLaunchAtLoginEnabled(nextEnabled);
+      setNotice(null);
+      setLaunchAtLoginError(null);
+
+      try {
+        setIsSavingLaunchAtLogin(true);
+        const result = await getUntask().app.setLaunchAtLogin(nextEnabled);
+        setLaunchAtLoginEnabled(result.enabled);
+        setLaunchAtLoginApplied(result.applied);
+        if (result.error) {
+          setLaunchAtLoginError(result.error);
+          setNotice(t('Preference saved, but this runtime could not apply it.'));
+          return;
+        }
+
+        setNotice(result.enabled ? t('Launch at login enabled.') : t('Launch at login disabled.'));
+      } catch (saveError) {
+        setLaunchAtLoginEnabled(previousEnabled);
+        setLaunchAtLoginError(
+          saveError instanceof Error ? saveError.message : t('Failed to update launch-at-login setting.'),
+        );
+      } finally {
+        setIsSavingLaunchAtLogin(false);
+      }
+    },
+    [launchAtLoginEnabled, setNotice],
+  );
+
+  const handleDockModeChange = useCallback(
+    async (mode: DockMode) => {
+      const previousMode = dockMode;
+      setDockModeState(mode);
+      setNotice(null);
+      setError(null);
+
+      try {
+        setIsSavingDockMode(true);
+        const result = await getUntask().app.setDockMode(mode);
+        setDockModeState(result.mode);
+        const labels: Record<DockMode, string> = {
+          normal: t('Normal'),
+          'dock-only': t('Dock only'),
+          'menu-bar-only': t('Menu bar only'),
+        };
+        setNotice(t('Appearance set to {value}.', { value: labels[result.mode] }));
+      } catch (saveError) {
+        setDockModeState(previousMode);
+        setError(
+          saveError instanceof Error ? saveError.message : t('Failed to update dock mode setting.'),
+        );
+      } finally {
+        setIsSavingDockMode(false);
+      }
+    },
+    [dockMode, setError, setNotice],
+  );
+
+  const handleUiScaleChange = useCallback(
+    async (scale: UiScale) => {
+      const previousScale = uiScale;
+      setUiScaleState(scale);
+      setNotice(null);
+      setError(null);
+
+      try {
+        setIsSavingUiScale(true);
+        const result = await getUntask().app.setUiScale(scale);
+        setUiScaleState(result.scale);
+        const labels: Record<UiScale, string> = {
+          compact: t('Compact (90%)'),
+          default: t('Default (100%)'),
+          comfortable: t('Comfortable (110%)'),
+          large: t('Large (120%)'),
+        };
+        setNotice(t('UI scale set to {value}.', { value: labels[result.scale] }));
+      } catch (saveError) {
+        setUiScaleState(previousScale);
+        setError(
+          saveError instanceof Error ? saveError.message : t('Failed to update UI scale setting.'),
+        );
+      } finally {
+        setIsSavingUiScale(false);
+      }
+    },
+    [uiScale, setError, setNotice],
+  );
+
+  const handleSansFontChange = useCallback(
+    async (value: string) => {
+      const nextSansId = parseSansFontId(value);
+      if (!nextSansId) {
+        setError(t('Invalid body font selection.'));
+        return;
+      }
+
+      try {
+        setIsSavingTypography(true);
+        setNotice(null);
+        setError(null);
+        await typography.setSans(nextSansId);
+        setNotice(t('Body font set to {font}.', { font: getSansFontLabel(nextSansId) }));
+      } catch (saveError) {
+        setError(saveError instanceof Error ? saveError.message : t('Failed to update body font.'));
+      } finally {
+        setIsSavingTypography(false);
+      }
+    },
+    [typography, setError, setNotice],
+  );
+
+  const handleMonoFontChange = useCallback(
+    async (value: string) => {
+      const nextMonoId = parseMonoFontId(value);
+      if (!nextMonoId) {
+        setError(t('Invalid mono font selection.'));
+        return;
+      }
+
+      try {
+        setIsSavingTypography(true);
+        setNotice(null);
+        setError(null);
+        await typography.setMono(nextMonoId);
+        setNotice(t('Mono font set to {font}.', { font: getMonoFontLabel(nextMonoId) }));
+      } catch (saveError) {
+        setError(saveError instanceof Error ? saveError.message : t('Failed to update mono font.'));
+      } finally {
+        setIsSavingTypography(false);
+      }
+    },
+    [typography, setError, setNotice],
+  );
+
+  const handleTypographyPresetChange = useCallback(
+    async (presetId: TypographyPresetId) => {
+      const presetLabel =
+        TYPOGRAPHY_PRESET_OPTIONS.find((option) => option.id === presetId)?.label ?? presetId;
+
+      try {
+        setIsSavingTypography(true);
+        setNotice(null);
+        setError(null);
+        await typography.applyPreset(presetId);
+        setNotice(t('Typography preset set to {preset}.', { preset: t(presetLabel) }));
+      } catch (saveError) {
+        setError(saveError instanceof Error ? saveError.message : t('Failed to update typography preset.'));
+      } finally {
+        setIsSavingTypography(false);
+      }
+    },
+    [typography, setError, setNotice],
+  );
+
+  const launchHint = isLoadingLaunchAtLogin
+    ? undefined
+    : launchAtLoginApplied
+      ? undefined
+      : t('Launch at login is not available in this environment.');
+
+  return (
+    <div role="tabpanel" id="settings-panel-general" className="space-y-3">
+      <SettingsSection title={t('Startup')}>
+        <SettingsRow label={t('Language')}><LanguageSwitch /></SettingsRow>
+        <SettingsRow
+          label={t('Launch at login')}
+          hint={launchAtLoginError ?? launchHint}
+          loading={isLoadingLaunchAtLogin}
+        >
+          <SegmentedControl
+            options={[
+              { value: 'on' as const, label: t('On') },
+              { value: 'off' as const, label: t('Off') },
+            ]}
+            value={launchAtLoginEnabled ? 'on' : 'off'}
+            onChange={(v) => void handleLaunchAtLoginChange(v as 'on' | 'off')}
+            disabled={isSavingLaunchAtLogin}
+          />
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection title={t('Appearance')}>
+        <SettingsRow
+          label={t('Dock & menu bar')}
+          hint={
+            dockMode === 'normal'
+              ? t('Show in dock and menu bar. Window stays open when switching apps.')
+              : dockMode === 'dock-only'
+                ? t('Show in dock only. Window stays open when switching apps.')
+                : t('Show in menu bar only. Window hides when switching apps.')
+          }
+          loading={isLoadingDockMode}
+        >
+          <SegmentedControl
+            options={[
+              { value: 'normal' as const, label: t('Normal') },
+              { value: 'dock-only' as const, label: t('Dock only') },
+              { value: 'menu-bar-only' as const, label: t('Menu bar') },
+            ]}
+            value={dockMode}
+            onChange={(v) => void handleDockModeChange(v as DockMode)}
+            disabled={isSavingDockMode}
+          />
+        </SettingsRow>
+        <SettingsRow
+          label={t('UI scale')}
+          hint={
+            uiScale === 'compact'
+              ? t('Smaller interface elements (90%).')
+              : uiScale === 'default'
+                ? t('Standard interface size (100%).')
+                : uiScale === 'comfortable'
+                  ? t('Slightly larger interface (110%).')
+                  : t('Larger interface elements (120%).')
+          }
+          loading={isLoadingUiScale}
+        >
+          <SegmentedControl
+            options={[
+              { value: 'compact' as const, label: t('Compact') },
+              { value: 'default' as const, label: t('Default') },
+              { value: 'comfortable' as const, label: t('Comfortable') },
+              { value: 'large' as const, label: t('Large') },
+            ]}
+            value={uiScale}
+            onChange={(v) => void handleUiScaleChange(v as UiScale)}
+            disabled={isSavingUiScale}
+          />
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection title={t('Typography')}>
+        {!typography.isReady ? (
+          <SettingsRow label={t('Typography settings')} loading />
+        ) : (
+          <>
+            <SettingsRow label={t('Body font')}>
+              <SettingsSelect
+                options={SANS_FONT_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                value={typography.sansId}
+                onChange={(v) => void handleSansFontChange(v)}
+                disabled={isSavingTypography}
+                aria-label={t('Body font')}
+              />
+            </SettingsRow>
+            <SettingsRow label={t('Mono font')}>
+              <SettingsSelect
+                options={MONO_FONT_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                value={typography.monoId}
+                onChange={(v) => void handleMonoFontChange(v)}
+                disabled={isSavingTypography}
+                aria-label={t('Mono font')}
+              />
+            </SettingsRow>
+            <SettingsRow label={t('Preset')}>
+              <SegmentedControl
+                options={TYPOGRAPHY_PRESET_OPTIONS.map((p) => ({ value: p.id, label: t(p.label) }))}
+                value={
+                  TYPOGRAPHY_PRESET_OPTIONS.find((p) => {
+                    const sel = getTypographySelectionFromPreset(p.id);
+                    return sel.sansId === typography.sansId && sel.monoId === typography.monoId;
+                  })?.id ?? ''
+                }
+                onChange={(v) => void handleTypographyPresetChange(v as TypographyPresetId)}
+                disabled={isSavingTypography}
+              />
+            </SettingsRow>
+
+
+          </>
+        )}
+
+        {typography.error ? (
+          <p className="py-2 text-[11px] text-destructive">{typography.error}</p>
+        ) : null}
+      </SettingsSection>
+      <SettingsSection title={t('Setup')}>
+        <SettingsRow
+          label={t('Restart onboarding')}
+          hint={t('Re-run the initial setup flow.')}
+        >
+          <button
+            type="button"
+            className="rounded-md border border-border/60 px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('untask:restart-onboarding'));
+            }}
+          >
+            {t('Reset')}
+          </button>
+        </SettingsRow>
+      </SettingsSection>
+    </div>
+  );
+};
