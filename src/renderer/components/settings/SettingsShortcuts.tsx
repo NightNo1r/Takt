@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getUntask } from '../../lib/untask';
 import { cn } from '../../lib/utils';
 import { selectAiEnabled, useAppStore } from '../../stores/appStore';
-import { Keys } from '../ui/Key';
+import { DOUBLE_COMMAND, Keys } from '../ui/Key';
 import { SettingsRow } from './SettingsRow';
 import { SettingsSection } from './SettingsSection';
 
@@ -36,7 +36,7 @@ const GLOBAL_SHORTCUT_SETTINGS: GlobalShortcutSetting[] = [
   {
     key: 'shortcut.quickAdd',
     label: 'Quick add',
-    defaultAccelerator: 'CommandOrControl+Shift+A',
+    defaultAccelerator: DOUBLE_COMMAND,
     action: 'Open quick add window.',
   },
 ];
@@ -384,7 +384,7 @@ export const SettingsShortcuts = ({ setError }: SettingsShortcutsProps) => {
             <SettingsRow
               key={entry.key}
               label={t(entry.label)}
-              hint={t(entry.action)}
+              hint={t(activeValue === DOUBLE_COMMAND ? 'Press Command twice' : entry.action)}
             >
               <div className="flex flex-col gap-0.5">
                 <ShortcutRecorder
@@ -396,7 +396,7 @@ export const SettingsShortcuts = ({ setError }: SettingsShortcutsProps) => {
                 />
                 {!isRegistered && (
                   <span className="text-[11px] text-destructive">
-                    {t('Shortcut may conflict with system or another app')}
+                    {t(activeValue === DOUBLE_COMMAND ? 'Double Command is available inside Takt. Record another shortcut for use in other apps.' : 'Shortcut may conflict with system or another app')}
                   </span>
                 )}
               </div>

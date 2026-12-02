@@ -20,6 +20,7 @@ import { OnboardingFlow } from './OnboardingFlow';
 
 type UntaskMock = {
   settings: {
+    get: ReturnType<typeof vi.fn>;
     setUserName: ReturnType<typeof vi.fn>;
     setAiEnabled: ReturnType<typeof vi.fn>;
     set: ReturnType<typeof vi.fn>;
@@ -54,6 +55,7 @@ type UntaskMock = {
 
 const createUntaskMock = (): UntaskMock => ({
   settings: {
+    get: vi.fn().mockResolvedValue(null),
     setUserName: vi.fn().mockResolvedValue(undefined),
     setAiEnabled: vi.fn().mockResolvedValue(undefined),
     set: vi.fn().mockResolvedValue(undefined),

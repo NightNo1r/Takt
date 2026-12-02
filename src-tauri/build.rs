@@ -10,6 +10,7 @@ fn main() {
         };
         let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
         println!("cargo:rerun-if-changed=src/apple/TaktApple.swift");
+        println!("cargo:rerun-if-changed=src/apple/CommandShortcut.swift");
         let status = Command::new("xcrun")
             .args([
                 "swiftc",
@@ -23,6 +24,7 @@ fn main() {
                 "-module-name",
                 "TaktApple",
                 "src/apple/TaktApple.swift",
+                "src/apple/CommandShortcut.swift",
                 "-o",
             ])
             .arg(out.join("libTaktApple.a"))

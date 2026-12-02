@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+mod command_taps;
+
 use crate::Profile;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -16,6 +19,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 #[derive(Default)]
 pub struct Desktop {
     shortcut_status: Mutex<Value>,
+    #[cfg(target_os = "macos")]
+    command_taps: Mutex<command_taps::CommandTaps>,
     quick_ready: Mutex<bool>,
     update: Mutex<Option<Value>>,
     bounds_save: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
@@ -94,6 +99,40 @@ fn quick(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
+const DOUBLE_COMMAND: &str = "DoubleCommand";
+
+#[cfg(target_os = "macos")]
+fn command_monitor(app: &AppHandle, shortcut: &str) -> bool {
+    use command_taps::Edge;
+    use std::sync::OnceLock;
+    static APP: OnceLock<AppHandle> = OnceLock::new();
+    unsafe extern "C" {
+        fn takt_command_monitor(callback: Option<extern "C" fn(i32, f64, u32)>) -> bool;
+    }
+    extern "C" fn observe(edge: i32, timestamp: f64, activity: u32) {
+        let Some(app) = APP.get() else { return };
+        let edge = match edge {
+            1 => Edge::Press,
+            0 => Edge::Release,
+            _ => Edge::Cancel,
+        };
+        if app
+            .state::<Desktop>()
+            .command_taps
+            .lock()
+            .unwrap()
+            .observe(edge, timestamp, activity)
+        {
+            // Let AppKit finish dispatching the modifier release before focusing Quick Add.
+            tauri::async_runtime::spawn(async move {
+                let _ = quick(app);
+            });
+        }
+    }
+    APP.get_or_init(|| app.clone());
+    unsafe { takt_command_monitor((shortcut == DOUBLE_COMMAND).then_some(observe)) }
+}
+
 fn shortcuts(app: &AppHandle) -> Result<Value> {
     let profile = app.state::<Profile>();
     let service = app.global_shortcut();
@@ -101,12 +140,20 @@ fn shortcuts(app: &AppHandle) -> Result<Value> {
     let mut result = json!({});
     for (key, fallback) in [
         ("shortcut.toggleWindow", "CommandOrControl+Shift+Space"),
-        ("shortcut.quickAdd", "CommandOrControl+Shift+A"),
+        ("shortcut.quickAdd", DOUBLE_COMMAND),
     ] {
         let selected = profile
             .setting(key)?
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| fallback.into());
+        #[cfg(target_os = "macos")]
+        if key == "shortcut.quickAdd" {
+            let registered = command_monitor(app, &selected);
+            if selected == DOUBLE_COMMAND {
+                result[key] = json!(registered);
+                continue;
+            }
+        }
         let combo = selected
             .replace("CommandOrControl", "Super")
             .replace("CmdOrCtrl", "Super");

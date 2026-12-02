@@ -6,7 +6,7 @@ import type { OnboardingNavProps } from './OnboardingFlow';
 import { cn } from '../../lib/utils';
 import { getUntask } from '../../lib/untask';
 import { useTheme } from '../providers/ThemeProvider';
-import { Key } from '../ui/Key';
+import { DOUBLE_COMMAND, Key, Keys } from '../ui/Key';
 import {
   SectionLabel,
   StepNav,
@@ -25,11 +25,19 @@ type OnboardingPreferencesProps = {
 
 export const OnboardingPreferences = ({ onNext, nav, isActive }: OnboardingPreferencesProps) => {
   const { theme, setTheme } = useTheme();
+  const [quickShortcut, setQuickShortcut] = useState(DOUBLE_COMMAND);
   const [themeChoice, setThemeChoice] = useState<ThemeChoice>(theme);
   const [launchAtLoginEnabled, setLaunchAtLoginEnabled] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const { Wrapper, Card, staggerProps, cardProps } = useOnboardingAnimation(isActive);
+
+  // Returning users can restart onboarding after choosing their own shortcut.
+  useEffect(() => {
+    void getUntask().settings.get('shortcut.quickAdd').then(value => {
+      if (value?.trim()) { setQuickShortcut(value); }
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     setThemeChoice(theme);
@@ -158,11 +166,7 @@ export const OnboardingPreferences = ({ onNext, nav, isActive }: OnboardingPrefe
               <span className="text-[12px] text-muted-foreground">{t('Summon Takt from anywhere')}</span>
             </div>
             <div className="flex items-center gap-3">
-              <div className="flex shrink-0 items-center gap-1">
-                <Key k="cmd" />
-                <Key k="shift" />
-                <Key>A</Key>
-              </div>
+              <Keys combo={quickShortcut} />
               <span className="text-[12px] text-muted-foreground">{t('Quick-add a task')}</span>
             </div>
           </div>

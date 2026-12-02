@@ -1,3 +1,4 @@
+import { useT } from '../../lib/i18n';
 import { cn } from '../../lib/utils';
 
 // ─── Shift icon ───────────────────────────────────────────────
@@ -87,6 +88,8 @@ export function keySymbol(key: string): string {
   }
 }
 
+export const DOUBLE_COMMAND = 'DoubleCommand';
+
 // ─── Key component ────────────────────────────────────────────
 
 type KeyProps = {
@@ -143,6 +146,13 @@ type KeysProps = {
 };
 
 export function Keys({ combo, size = 'md', className }: KeysProps) {
+  const t = useT();
+  if (combo === DOUBLE_COMMAND) {
+    return <span aria-label={t('Press Command twice')} role="img" title={t('Press Command twice')}
+      className={cn('inline-flex items-center gap-1', className)}>
+      <Key k="cmd" size={size} /><Key k="cmd" size={size} />
+    </span>;
+  }
   // Split on '+' (Electron format) or spaces, keeping '/' as a separator token
   const raw = combo.includes('+') ? combo.split('+') : combo.split(' ');
 

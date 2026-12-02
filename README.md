@@ -4,7 +4,7 @@
 <h1 align="center">Takt</h1>
 <p align="center">A local-first task manager for macOS, with a keyboard shortcut for capture and a CLI for automation.</p>
 
-Press **⌘⇧A** anywhere on your Mac to capture a task. Give it a deadline, ask Takt to remind you every two hours until it’s done, or leave it in your inbox. The desktop app and CLI share one SQLite profile. Both work offline with AI turned off.
+Double-tap **Command (⌘)** anywhere on your Mac to capture a task. Give it a deadline, ask Takt to remind you every two hours until it’s done, or leave it in your inbox. The desktop app and CLI share one SQLite profile. Both work offline with AI turned off.
 
 <p align="center"><img src="docs/images/today-en.png" width="680" alt="Takt’s Today view with five open tasks for a field journal, a print deadline, and one completed task"></p>
 

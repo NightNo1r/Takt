@@ -333,6 +333,8 @@ export default {
   'Cycle status': 'Сменить статус',
   'Edit title': 'Изменить название',
   'Include at least one modifier (⌘, ⌥, or ⇧).': 'Добавьте хотя бы одну клавишу-модификатор (⌘, ⌥ или ⇧).',
+  'Double Command is available inside Takt. Record another shortcut for use in other apps.': 'Двойное нажатие ⌘ доступно в Takt. Для других приложений запишите другое сочетание.',
+  'Press Command twice': 'Дважды нажмите ⌘',
   'Press a shortcut…': 'Нажмите сочетание клавиш…',
   'Record': 'Записать',
   'Failed to load shortcuts.': 'Не удалось загрузить сочетания клавиш.',

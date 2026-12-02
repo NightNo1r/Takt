@@ -496,7 +496,7 @@ export const TaskItem = ({
                   <TooltipTrigger asChild>
                     <span className={cn(
                       'inline-flex h-5 items-center rounded border border-border/70 bg-muted/40 px-1.5 font-mono text-[10px] text-muted-foreground',
-                      isOverdue && 'text-destructive',
+                      isOverdue && 'text-overdue',
                     )}>
                       {t('Due')} {dueDateLabel}
                     </span>

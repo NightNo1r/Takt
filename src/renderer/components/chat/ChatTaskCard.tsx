@@ -85,7 +85,7 @@ export const ChatTaskCard = ({ task, onClick }: ChatTaskCardProps) => {
         {dueLabel ? (
           <span className={cn(
             'shrink-0 text-[11px]',
-            isOverdue ? 'text-red-400' : 'text-muted-foreground/70',
+            isOverdue ? 'text-overdue' : 'text-muted-foreground/70',
           )}>
             {dueLabel}
           </span>
