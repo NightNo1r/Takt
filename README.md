@@ -28,6 +28,12 @@ Use **Today → Already started** to see tasks whose start has passed. In **Inbo
 
 **Settings → Tasks → Board review** can run a weekly review with an external AI provider. Choose the provider in AI settings before enabling it. Takt queues proposals for approval and catches up on the current week after launch or wake.
 
+## Download for macOS
+
+Download **Takt-macOS-universal.zip** from [GitHub Releases](https://github.com/NightNo1r/Takt/releases/latest). Extract **Takt.app** and move it to `~/Applications`. The app supports Apple Silicon and Intel on macOS 14 or later and includes the CLI and Codex skill.
+
+GitHub Actions publishes one stable release for each new app version on `main`. Each release includes a SHA-256 checksum. These builds are ad-hoc signed and have no Apple notarization.
+
 ## Build on your Mac
 
 Use **macOS 14 or later** with Xcode Command Line Tools (including Swift), **Rust 1.92+** and **Node.js 24+** with npm. Apple Silicon also supports the optional Bonsai runtime.

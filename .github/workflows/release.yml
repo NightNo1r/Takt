@@ -1,0 +1,143 @@
+name: Release Takt for macOS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Check the app version and existing releases
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          version=$(jq -er '.version | select(test("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"))' src-tauri/tauri.conf.json)
+          cargo_version=$(python3 -c 'import tomllib; print(tomllib.load(open("src-tauri/Cargo.toml", "rb"))["package"]["version"])')
+          if [[ $(jq -r '.version' package.json) != "$version" || "$cargo_version" != "$version" ]]; then
+            echo "::error::Match package.json and Cargo.toml to the Tauri version $version."
+            exit 1
+          fi
+          tag="v$version"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          # An API error must fail the check. A published version is immutable.
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100")
+          if jq -se --arg tag "$tag" 'any(.[][]; .tag_name == $tag and (.draft | not))' <<< "$releases" >/dev/null; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "$tag is already published." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install build dependencies
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target aarch64-apple-darwin,x86_64-apple-darwin
+          npm ci --no-audit --no-fund
+
+      - name: Build Takt.app for Apple Silicon and Intel
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: npm run package -- --ci --target universal-apple-darwin -- --locked
+
+      - name: Package and verify the downloadable app
+        shell: bash
+        run: |
+          app=src-tauri/target/universal-apple-darwin/release/bundle/macos/Takt.app
+          mkdir release
+          ditto -c -k --sequesterRsrc --keepParent "$app" release/Takt-macOS-universal.zip
+          ditto -x -k release/Takt-macOS-universal.zip "$RUNNER_TEMP/unpacked"
+          app="$RUNNER_TEMP/unpacked/Takt.app"
+          codesign --verify --deep --strict --all-architectures "$app"
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/takt"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "${TAG#v}"
+          test -x "$app/Contents/Resources/cli/install-cli.py"
+          test -s "$app/Contents/Resources/skills/takt-cli/SKILL.md"
+          "$app/Contents/Resources/cli/takt" --help > /dev/null
+          cd release
+          shasum -a 256 Takt-macOS-universal.zip > SHA256SUMS
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-release
+          path: release/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-${{ needs.version.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: macos-release
+          path: release
+
+      - name: Publish the verified archive
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+        shell: bash
+        run: |
+          sha256sum --check SHA256SUMS
+          # Another main run may have published this version while the app was building.
+          releases=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100")
+          release=$(jq -sc --arg tag "$TAG" 'first(.[][] | select(.tag_name == $tag)) // null' <<< "$releases")
+          if [[ $(jq -r '.draft' <<< "$release") == false ]]; then
+            echo "$TAG is already published."
+            exit 0
+          fi
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG")
+          if jq -e --arg ref "refs/tags/$TAG" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
+            if [[ $(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha) != "$GITHUB_SHA" ]]; then
+              echo "::error::The tag $TAG already points to a different commit."
+              exit 1
+            fi
+          fi
+          if [[ "$release" == null ]]; then
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Takt ${TAG#v}" \
+              --notes "Download **Takt-macOS-universal.zip** for Apple Silicon or Intel (macOS 14+). Extract Takt.app and move it to ~/Applications. Includes the CLI and Codex skill. This build is ad-hoc signed and has no Apple notarization." --generate-notes
+          elif [[ $(jq -r '.target_commitish' <<< "$release") != "$GITHUB_SHA" ]]; then
+            echo "::error::The existing draft belongs to another revision. Rerun its original workflow."
+            exit 1
+          fi
+          # Resume incomplete draft uploads. Users see the release only after both files are ready.
+          gh release upload "$TAG" Takt-macOS-universal.zip SHA256SUMS --clobber
+          gh release edit "$TAG" --draft=false
