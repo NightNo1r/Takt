@@ -101,15 +101,16 @@ function normalizePriority(val: string): string | null {
 // ─── Date parsing ─────────────────────────────────────────
 
 // A bare weekday deadline can follow a future start. Explicit dates stay anchored to input time.
-export function parseQuickDates(input: string, anchor: Date, plan?: string) {
+export function parseQuickDates(input: string, anchor: Date, plan?: string, timezone?: string) {
   const parser = /[а-яё]/iu.test(input) ? chrono.ru : chrono.en;
-  const dates = parser.parse(input, anchor, { forwardDate: true });
+  const parseAt = (instant: Date) => parser.parse(input, { instant, timezone }, { forwardDate: true });
+  const dates = parseAt(anchor);
   const result = dates[0];
   if (!plan || !result?.start.isCertain('weekday') || result.start.isCertain('day') ||
       /this|last|next|эту|этот|этой|прошл|следующ/iu.test(input)) { return dates; }
   const planDay = plan.slice(0, 10);
   if (toISODateTime(result.start.date()) >= planDay) { return dates; }
-  return parser.parse(input, new Date(planDay + 'T00:00'), { forwardDate: true });
+  return parseAt(new Date(planDay + 'T00:00'));
 }
 
 export function parseDate(input: string, anchor = new Date(), plan?: string): string | null {

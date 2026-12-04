@@ -25,6 +25,8 @@ struct Proposal {
     title: String,
     evidence: String,
     due_phrase: Option<String>,
+    #[serde(skip_serializing)]
+    reminder_phrase: Option<String>,
     reminder_interval_minutes: Option<u32>,
     reminder_offset: Option<String>,
     plan_phrase: Option<String>,
@@ -257,6 +259,17 @@ fn proposals(raw: &str, source: &str) -> Result<Proposals> {
         if let Some(phrase) = &p.due_phrase {
             let original = source_quote(evidence, phrase)
                 .ok_or("Copy duePhrase from that task's evidence verbatim. Use null when the task has no date.")?;
+            // Ask the extractor to classify daily schedules before the single-date parser sees them.
+            let words = original.to_lowercase();
+            if words
+                .split(|c: char| !c.is_alphabetic())
+                .any(|w| matches!(w, "ежедневно" | "daily"))
+                || ["каждый день", "every day"]
+                    .iter()
+                    .any(|marker| words.contains(marker))
+            {
+                return Err("A daily schedule cannot be a single duePhrase. Use reminderPhrase and daily reminderRules for daily alerts, or recurrence for a repeating task.".into());
+            }
             p.due_phrase = Some(original.into());
         }
         for phrase in [&mut p.plan_phrase, &mut p.existing_task]
@@ -285,6 +298,15 @@ fn proposals(raw: &str, source: &str) -> Result<Proposals> {
         }
         crate::domain::reminder_times(&json!(p.reminder_times))?;
         crate::domain::reminder_specs(&json!(p.reminder_rules))?;
+        // A daily schedule must be backed by this action's own words.
+        let daily = p.reminder_rules.iter().any(|rule| rule["kind"] == "daily");
+        if daily || p.reminder_phrase.is_some() {
+            let quote = p.reminder_phrase.as_deref().and_then(|s| source_quote(evidence, s))
+                .ok_or("Copy the daily reminderPhrase from this task's evidence. Omit daily reminders from unrelated tasks.")?;
+            if !daily || p.due_phrase.as_deref() == Some(quote) {
+                return Err("Put the daily clock times in reminderRules. Only a separate deadline belongs in duePhrase.".into());
+            }
+        }
         if p.reminder_interval_minutes
             .is_some_and(|n| !(1..=10080).contains(&n))
         {
@@ -301,34 +323,42 @@ fn proposals(raw: &str, source: &str) -> Result<Proposals> {
     Ok(result)
 }
 
-async fn extract(
-    provider: &provider::Provider,
-    source: &str,
-    anchor: DateTime<FixedOffset>,
-) -> Result<Proposals> {
-    let system = format!(
-        "{}\nLocal reference time: {anchor}.",
-        include_str!("capture_prompt.txt")
-    );
-    let raw = provider.capture_json(&system, source).await?;
-    match proposals(&raw, source) {
-        Ok(result) => Ok(result),
-        Err(issue) => {
-            // Retry a malformed proposal once. Network and configuration errors return immediately.
-            let repair = format!(
-                "{system}\nCorrect this validation failure in your next JSON response: {issue}"
-            );
-            let raw = provider.capture_json(&repair, source).await?;
-            proposals(&raw, source)
-                .map_err(|e| format!("The model could not produce a valid capture. {e}").into())
+async fn extract(provider: &provider::Provider, source: &str) -> Result<Proposals> {
+    // The model quotes the text. Preview resolves relative dates against the saved capture time.
+    let system = include_str!("capture_prompt.txt");
+    let raw = provider.capture_json(system, source).await?;
+    let (partial, issue) = match proposals(&raw, source) {
+        Ok(result) if result.tasks.is_empty() || result.uncovered.is_empty() => return Ok(result),
+        Ok(result) => (
+            Some(result),
+            "Some original text was omitted. Include every requested action and its full evidence."
+                .into(),
+        ),
+        Err(issue) => (None, issue.to_string()),
+    };
+    // Keep a reviewable partial draft if a single repair cannot cover the remaining text.
+    let repair =
+        format!("{system}\nCorrect this validation failure in your next JSON response: {issue}");
+    let retry = match provider.capture_json(&repair, source).await {
+        Ok(raw) => proposals(&raw, source)
+            .map_err(|e| format!("The model could not produce a valid capture. {e}").into()),
+        Err(error) => Err(error),
+    };
+    match (partial, retry) {
+        (Some(original), Ok(fixed))
+            if fixed.uncovered.is_empty() && fixed.tasks.len() >= original.tasks.len() =>
+        {
+            Ok(fixed)
         }
+        (Some(original), _) => Ok(original),
+        (None, retry) => retry,
     }
 }
 
 // Probe the same parser and repair path using a fixed example with no profile content.
 pub(super) async fn probe(provider: &provider::Provider) -> Result<()> {
     let source = "Позвонить завтра в 11:00";
-    let proposals = extract(provider, source, Local::now().fixed_offset()).await?;
+    let proposals = extract(provider, source).await?;
     if proposals.tasks.len() != 1
         || proposals.tasks[0]
             .due_phrase
@@ -341,7 +371,7 @@ pub(super) async fn probe(provider: &provider::Provider) -> Result<()> {
 }
 
 async fn generate(app: &AppHandle, draft: Draft) -> Result<Value> {
-    let anchor = draft.anchor.ok_or("Missing capture time.")?;
+    draft.anchor.ok_or("Missing capture time.")?;
     if draft.text.trim().is_empty() || draft.text.len() > SOURCE_BYTES {
         return Err("Enter a draft of up to 16 KiB.".into());
     }
@@ -369,7 +399,7 @@ async fn generate(app: &AppHandle, draft: Draft) -> Result<Value> {
     };
     let (provider, _lease) = selected.connect(app).await?;
     Ok(serde_json::to_value(
-        extract(&provider, &draft.text, anchor).await?,
+        extract(&provider, &draft.text).await?,
     )?)
 }
 
@@ -668,13 +698,7 @@ mod tests {
             format!("200 OK\ndata: {delta}\n\ndata: [DONE]\n\n")
         };
         let (url, requests, worker) = peer(vec![stream("Купить кофе"), stream("купить чай")]);
-        let result = extract(
-            &fake("compatible", url),
-            source,
-            Local::now().fixed_offset(),
-        )
-        .await
-        .unwrap();
+        let result = extract(&fake("compatible", url), source).await.unwrap();
         worker.join().unwrap();
         assert_eq!(result.tasks[0].evidence, source);
         let requests = requests.lock().unwrap();
@@ -701,6 +725,46 @@ mod tests {
         assert!(proposals(&reply.to_string(), source).is_err());
     }
 
+    #[test]
+    fn daily_rules_need_own_quote() {
+        let schedule = "каждый день в 9 утра и в 7 вечера";
+        let source = format!("Доклад в четверг. Напоминай {schedule} репетировать.");
+        let mut reply = json!({"tasks":[{"title":"Репетировать","evidence":format!("Напоминай {schedule} репетировать."),
+            "reminderPhrase":schedule,"reminderRules":[{"kind":"daily","time":"09:00"},{"kind":"daily","time":"19:00"}]}]});
+        assert!(proposals(&reply.to_string(), &source).is_ok());
+        reply["tasks"][0]["evidence"] = json!("Доклад в четверг.");
+        assert!(proposals(&reply.to_string(), &source).is_err());
+        reply["tasks"][0]["reminderPhrase"] = Value::Null;
+        assert!(proposals(&reply.to_string(), &source).is_err());
+        let misplaced =
+            json!({"tasks":[{"title":"Репетировать","evidence":source,"duePhrase":schedule}]});
+        assert!(proposals(&misplaced.to_string(), &source).is_err());
+    }
+
+    #[tokio::test]
+    async fn repairs_partial_previews() {
+        let source = "Купить чай. Забрать заказ.";
+        let first = json!({"title":"Купить чай","evidence":"Купить чай."});
+        let second = json!({"title":"Забрать заказ","evidence":"Забрать заказ."});
+        let stream = |tasks: Value| {
+            let raw = json!({"tasks":tasks}).to_string();
+            let delta = json!({"choices":[{"delta":{"content":raw},"finish_reason":"stop"}]});
+            format!("200 OK\ndata: {delta}\n\ndata: [DONE]\n\n")
+        };
+        for repair in [json!([first, second]), json!([])] {
+            let (url, _, worker) = peer(vec![stream(json!([first])), stream(repair.clone())]);
+            let result = extract(&fake("compatible", url), source).await.unwrap();
+            worker.join().unwrap();
+            assert_eq!(result.tasks[0].title, "Купить чай");
+            if repair == json!([]) {
+                assert_eq!(result.uncovered, ["Забрать заказ"]);
+            } else {
+                assert_eq!(result.tasks.len(), 2);
+                assert!(result.uncovered.is_empty());
+            }
+        }
+    }
+
     #[tokio::test]
     #[ignore = "Requires installed Bonsai weights and macOS Metal"]
     async fn installed_bonsai_extracts_tasks() {
@@ -721,8 +785,7 @@ mod tests {
             bonsai_settings: Some(bonsai::Settings::default()),
             client,
         };
-        let anchor = Local::now().fixed_offset();
-        let schedule = extract(&p, "Завтра в 11:00 позвонить Анне. Купить чай.", anchor)
+        let schedule = extract(&p, "Завтра в 11:00 позвонить Анне. Купить чай.")
             .await
             .unwrap();
         assert_eq!(schedule.tasks.len(), 2);
@@ -734,7 +797,6 @@ mod tests {
         let recurring = extract(
             &p,
             "Проверить сборку. Напоминай каждые два часа, пока не выполню.",
-            anchor,
         )
         .await
         .unwrap();
@@ -743,7 +805,6 @@ mod tests {
         let rich = extract(
             &p,
             "Подготовить отчёт. Начать завтра, сдать в пятницу. Высокий приоритет.",
-            anchor,
         )
         .await
         .unwrap();
@@ -782,7 +843,9 @@ mod tests {
             json!({"choices":[{"delta":{"content":reply.to_string()},"finish_reason":"stop"}]});
         let (url, requests, thread) =
             peer(vec![format!("200 OK\ndata: {event}\n\ndata: [DONE]\n\n")]);
-        let raw = fake("compatible", url)
+        let mut provider = fake("bonsai", url);
+        provider.bonsai_settings = Some(bonsai::Settings::default());
+        let raw = provider
             .capture_json("Extract JSON.", source)
             .await
             .unwrap();
@@ -790,6 +853,7 @@ mod tests {
         thread.join().unwrap();
         let requests = requests.lock().unwrap();
         let body = &requests[0]["body"];
+        assert_eq!(body["temperature"], 0);
         assert!(body.get("tools").is_none());
         assert_eq!(
             body["messages"],

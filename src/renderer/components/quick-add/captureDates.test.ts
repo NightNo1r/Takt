@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { format } from 'date-fns';
 import { previewRow } from './captureDates';
 
 const clock = new Date(2026, 11, 31, 23, 45).toISOString();
@@ -8,6 +9,22 @@ function row(duePhrase: string | null) {
 }
 
 describe('capture due dates', () => {
+  it('keeps the practice website when the model abbreviates the action', () => {
+    const proposal = { title: 'Повторять ПДД', evidence: 'Повторять ПДД на pdd.ru', duePhrase: null,
+      question: null, reminderOffset: null, reminderIntervalMinutes: null };
+    expect(previewRow(proposal, clock).title).toContain('pdd.ru');
+    expect(previewRow({ ...proposal, title: proposal.evidence }, clock).title).toBe(proposal.evidence);
+  });
+  it.each([
+    ['во вторник в 11:45 по мск', '2026-12-04T21:40:56+03:00', '2026-12-08T11:45:00+03:00'],
+    ['завтра в 11:45 по московскому времени', '2026-12-07T00:01:00+03:00', '2026-12-08T11:45:00+03:00'],
+  ])('resolves %s in Moscow and displays the local date and time', (phrase, anchor, instant) => {
+    const result = previewRow({ title: 'Экзамен', evidence: `Экзамен ${phrase}`, duePhrase: phrase,
+      question: null, reminderOffset: null, reminderIntervalMinutes: null }, anchor);
+    expect(result).toMatchObject({
+      date: format(new Date(instant), 'yyyy-MM-dd'), time: format(new Date(instant), 'HH:mm'), question: '',
+    });
+  });
   it('resolves Russian dates, weekday deadlines and offsets at the saved clock', () => {
     expect(row('завтра')).toMatchObject({ date: '2027-01-01', time: '', question: '' });
     expect(row('завтра в 10:15')).toMatchObject({ date: '2027-01-01', time: '10:15' });

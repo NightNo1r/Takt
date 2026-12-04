@@ -291,6 +291,10 @@ impl Provider {
         }
         if let Some(settings) = self.bonsai_settings {
             settings.sampling(&mut body);
+            // Extract task fields greedily so sampling does not randomly merge distinct actions.
+            if format == ResponseFormat::Capture {
+                body["temperature"] = 0.into();
+            }
         }
         if self.kind == "inception" {
             body["max_tokens"] = 4096.into();
