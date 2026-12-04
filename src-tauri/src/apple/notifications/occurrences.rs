@@ -84,7 +84,7 @@ fn rule_times(
 
     // Stop reading calendar dates once even a new wall-clock match could not enter this page.
     let mut lo = from.max(rule.calendar_from);
-    let mut hi = end;
+    let mut hi = rule.calendar_end(end);
     let span = if rule
         .calendar
         .iter()

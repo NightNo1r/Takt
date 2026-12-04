@@ -69,7 +69,7 @@ export type ReminderRule =
   | { kind: 'before'; minutes: number }
   | { kind: 'interval'; minutes: number; window?: IntervalWindow }
   | { kind: 'absolute'; at: string }
-  | { kind: 'daily'; time: string }
+  | { kind: 'daily'; time: string; until?: string }
   | { kind: 'weekly'; weekdays: number[]; time: string }
   | { kind: 'monthly'; day: number; time: string };
 

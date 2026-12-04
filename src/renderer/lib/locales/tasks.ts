@@ -45,6 +45,7 @@ export default {
   'Every {minutes} min until done': 'Каждые {minutes} мин до выполнения',
   '{minutes} min before deadline': 'За {minutes} мин до срока',
   'At deadline': 'В момент наступления срока',
+  'Daily at {time} until {end}': 'Ежедневно в {time} до {end}',
   'Daily at {time}': 'Ежедневно в {time}',
   '{days} at {time}': '{days} в {time}',
   'Day {day} at {time}': '{day}-го числа в {time}',

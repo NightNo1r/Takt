@@ -65,6 +65,7 @@ it('requires a decision on omitted text, retains sources by choice and erases sa
   const button = (label: string) => [...host.querySelectorAll('button')].find(el => el.textContent?.includes(label))!;
   try {
     await act(() => root.render(<CapturePanel initial={initial} openCount={0} onManual={() => {}} />));
+    expect(host.querySelector('h1')?.closest('[data-tauri-drag-region="deep"]')).toBeTruthy();
     expect(button('Create selected').disabled).toBe(true);
     await act(() => button('Add as task').click());
     expect(tracked.current.rows[1].title).toBe('Coffee');
@@ -74,6 +75,7 @@ it('requires a decision on omitted text, retains sources by choice and erases sa
     await act(() => keep.click());
     expect(tracked.current.retainSource).toBe(true);
     await act(() => button('Saved sources').click());
+    expect(host.querySelector('h1')?.closest('[data-tauri-drag-region="deep"]')).toBeTruthy();
     expect(host.textContent).toContain('Opted-in source');
     await act(() => button('Delete source').click());
     expect(api.forgetCaptureSource).toHaveBeenCalledWith('one');
@@ -178,4 +180,30 @@ it('switches an open capture between English and Russian without changing the us
     invoke.mockRestore();
     vi.unstubAllGlobals();
   }
+});
+
+it('previews daily times and the event cutoff while leaving the planned start empty', async () => {
+  const base = { selected: true, title: 'Exam', evidence: 'Exam', date: '2026-12-08', time: '11:45', interval: '', offset: '', question: '' };
+  const draft: CaptureDraft = { id: crypto.randomUUID(), revision: 1, text: 'Exam. Study.', anchor: null,
+    rows: [base, { ...base, title: 'Study', evidence: 'Study', date: '', time: '', reminderUntilTask: 1,
+      reminderRules: [{ kind: 'daily', time: '10:00' }, { kind: 'daily', time: '20:00' }] }] };
+  const saveCapture = vi.fn();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('quickAdd', { resize: vi.fn(), saveCapture });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(() => root.render(<CapturePanel initial={draft} openCount={0} onManual={() => undefined} />));
+    const cutoff = host.querySelector<HTMLSelectElement>('select[aria-label="Stop daily reminders"]')!;
+    expect(cutoff?.selectedOptions[0].textContent).toContain('Exam · 2026-12-08 11:45');
+    expect(host.textContent).toContain('Daily at 10:00, 20:00');
+    const plan = [...host.querySelectorAll('label')].find(label => label.textContent?.startsWith('Plan time'))!;
+    expect(plan.querySelector('input')?.value).toBe('');
+    expect(plan.textContent).toContain('HH:MM');
+    await act(() => {
+      cutoff.value = '';
+      cutoff.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(saveCapture.mock.lastCall?.[0].rows[1].reminderUntilTask).toBeNull();
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });

@@ -139,7 +139,7 @@ export function CapturePanel({ initial, onManual, openCount }: Props) {
         }
       }}>
       {history ? <CaptureHistory back={() => setHistory(false)} canOpen={!draft.text.trim()} open={openSource} /> : <>
-      <header className="flex items-center justify-between">
+      <header data-tauri-drag-region="deep" className="flex select-none items-center justify-between">
         <h1 className="font-medium">{t("AI Quick Capture")}</h1>
         <button className={BUTTON} disabled={locked} onClick={() => setHistory(true)}>{t("Saved sources")}</button>
         <button className={BUTTON} disabled={locked} onClick={() => void leave('manual')}>{t("Manual Quick Add")}</button>
@@ -172,7 +172,7 @@ export function CapturePanel({ initial, onManual, openCount }: Props) {
               <label>{t("Repeat every")} <input type="number" min={1} max={10080} className={`${EDIT} w-16`} value={row.interval}
                 onChange={e => editRow(index, { interval: e.target.value })} /> {t("min")}</label>
             </div>
-            <CaptureOptions row={row} edit={patch => editRow(index, patch)} />
+            <CaptureOptions row={row} rows={draft.rows} edit={patch => editRow(index, patch)} />
             {row.question && <div className="flex items-center justify-between gap-2">
               <span>{displayQuestion(row.question)}</span><button className={BUTTON} onClick={() => editRow(index, { question: '' })}>{t("Confirm fields")}</button>
             </div>}

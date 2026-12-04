@@ -21,6 +21,7 @@ it('restores manual entry after Escape and restart and transfers its original ti
     await act(() => root.render(<QuickAddApp />));
     await act(show);
     const input = el.querySelector('input')!;
+    expect(input.closest('[data-tauri-drag-region="deep"]')).toBeTruthy();
     const start = Date.now();
     await act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Позвонить завтра');

@@ -16,6 +16,7 @@ export type CaptureProposal = {
   recurrence?: string | null;
   reminderTimes?: string[];
   reminderRules?: ReminderRule[];
+  reminderUntilTask?: number | null;
   existingTask?: string | null;
   operation?: CaptureAction | null;
 };
@@ -35,6 +36,7 @@ export type CaptureRow = {
   recurrence?: string;
   reminderTimes?: string;
   reminderRules?: ReminderRule[];
+  reminderUntilTask?: number | null;
   operation?: CaptureAction | '';
   reference?: string;
   target?: CaptureTarget | null;

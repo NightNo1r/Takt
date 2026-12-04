@@ -25,7 +25,9 @@ function label(rule: ReminderRule) {
     }
     case 'before': return rule.minutes ? t('{minutes} min before deadline', { minutes: rule.minutes }) : t('At deadline');
     case 'absolute': return new Date(rule.at).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' });
-    case 'daily': return t('Daily at {time}', { time: rule.time });
+    case 'daily': return rule.until
+      ? t('Daily at {time} until {end}', { time: rule.time, end: new Date(rule.until).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }) })
+      : t('Daily at {time}', { time: rule.time });
     case 'weekly': return t('{days} at {time}', { days: rule.weekdays.map(day => t(weekdays[day - 1])).join(', '), time: rule.time });
     case 'monthly': return t('Day {day} at {time}', { day: rule.day, time: rule.time });
   }

@@ -54,6 +54,7 @@ export function previewRow(proposal: CaptureProposal, anchor: string): CaptureRo
     operation: proposal.operation ?? (proposal.existingTask ? 'update' : 'create'),
     reference: proposal.existingTask ?? '', recurrence: proposal.recurrence ?? '',
     reminderTimes: (proposal.reminderTimes ?? []).join(', '), reminderRules: proposal.reminderRules ?? [],
+    reminderUntilTask: proposal.reminderUntilTask,
     selected: true, title: [proposal.title, ...links].join(' '), evidence: proposal.evidence,
     date: due?.date ?? '', time: due?.time ?? '', question,
     interval: proposal.reminderIntervalMinutes?.toString() ?? '', offset: proposal.reminderOffset ?? '',

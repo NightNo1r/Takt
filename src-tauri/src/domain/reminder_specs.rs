@@ -56,6 +56,8 @@ pub(crate) enum ReminderSpec {
     },
     Daily {
         time: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<DateTime<chrono::Utc>>,
     },
     Weekly {
         weekdays: Vec<u8>,
@@ -103,7 +105,7 @@ pub(crate) fn reminder_specs(value: &Value) -> Result<Vec<ReminderSpec>> {
             }
             ReminderSpec::Daily { .. } => {}
         }
-        if let ReminderSpec::Daily { time }
+        if let ReminderSpec::Daily { time, .. }
         | ReminderSpec::Weekly { time, .. }
         | ReminderSpec::Monthly { time, .. } = spec
         {

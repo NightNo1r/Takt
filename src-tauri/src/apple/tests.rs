@@ -910,6 +910,42 @@ fn guarded_completion_leaves_snooze_available() {
 }
 
 #[test]
+fn daily_cutoff_limits_slots() {
+    let f = Fixture::new();
+    let deadline = dates::due("2040-06-05T11:45").unwrap().to_rfc3339();
+    f.edit(
+        "task:create",
+        json!({"title":"Practice","reminderRules":[
+        {"kind":"daily","time":"10:00","until":deadline},
+        {"kind":"daily","time":"11:45","until":deadline},
+        {"kind":"daily","time":"20:00","until":deadline}]}),
+    );
+    let db = lock_db(&f.db).unwrap();
+    let now = dates::due("2040-06-04T11:46").unwrap().timestamp();
+    let plan = notification_plan(&db, now).unwrap();
+    let times: Vec<_> = plan["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["at"].as_i64().unwrap())
+        .collect();
+    assert_eq!(
+        times,
+        ["2040-06-04T20:00", "2040-06-05T10:00"].map(|s| dates::due(s).unwrap().timestamp())
+    );
+    let page = notifications::occurrences(&db, &json!({"view":"upcoming"}), now).unwrap();
+    assert_eq!(page["items"].as_array().unwrap().len(), times.len());
+    assert!(page["nextCursor"].is_null());
+    assert!(
+        notification_plan(&db, dates::due("2040-06-05T11:45").unwrap().timestamp()).unwrap()
+            ["rows"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn independent_reminder_slots() {
     let f = Fixture::new();
     let task = f.edit(

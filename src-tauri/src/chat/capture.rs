@@ -38,6 +38,8 @@ struct Proposal {
     reminder_times: Vec<String>,
     #[serde(default, deserialize_with = "null_default")]
     reminder_rules: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reminder_until_task: Option<usize>,
     question: Option<String>,
 }
 
@@ -72,6 +74,8 @@ struct Row {
     reminder_times: String,
     #[serde(default)]
     reminder_rules: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reminder_until_task: Option<usize>,
     #[serde(default)]
     operation: String,
     #[serde(default)]
@@ -243,6 +247,15 @@ fn uncovered(source: &str, tasks: &[Proposal]) -> Vec<String> {
     gaps
 }
 
+// Capture task numbers are one-based and can only refer to another row.
+fn other_row<T>(rows: &[T], index: usize, number: usize) -> Result<&T> {
+    number
+        .checked_sub(1)
+        .filter(|&i| i != index)
+        .and_then(|i| rows.get(i))
+        .ok_or_else(|| "Choose another task as the reminder cutoff.".into())
+}
+
 fn proposals(raw: &str, source: &str) -> Result<Proposals> {
     let mut result: Proposals = serde_json::from_str(raw.trim())
         .map_err(|_| "Return exactly the JSON schema with the specified field types.")?;
@@ -300,9 +313,21 @@ fn proposals(raw: &str, source: &str) -> Result<Proposals> {
         crate::domain::reminder_specs(&json!(p.reminder_rules))?;
         // A daily schedule must be backed by this action's own words.
         let daily = p.reminder_rules.iter().any(|rule| rule["kind"] == "daily");
+        if p.reminder_rules
+            .iter()
+            .any(|rule| rule.get("until").is_some())
+        {
+            return Err(
+                "Use reminderUntilTask to identify the event, without generating a timestamp."
+                    .into(),
+            );
+        }
+        if p.reminder_until_task.is_some() && !daily {
+            return Err("Only daily reminders can use reminderUntilTask.".into());
+        }
         if daily || p.reminder_phrase.is_some() {
             let quote = p.reminder_phrase.as_deref().and_then(|s| source_quote(evidence, s))
-                .ok_or("Copy the daily reminderPhrase from this task's evidence. Omit daily reminders from unrelated tasks.")?;
+                .ok_or(r#"For every daily rule, include the required JSON field "reminderPhrase" on its task. Its value must be the exact original words describing the daily schedule."#)?;
             if !daily || p.due_phrase.as_deref() == Some(quote) {
                 return Err("Put the daily clock times in reminderRules. Only a separate deadline belongs in duePhrase.".into());
             }
@@ -317,6 +342,16 @@ fn proposals(raw: &str, source: &str) -> Result<Proposals> {
             .is_some_and(|s| !matches!(s, "at_due" | "15m" | "1h" | "1d"))
         {
             return Err("Use a supported reminderOffset or null.".into());
+        }
+    }
+    for (index, p) in result.tasks.iter().enumerate() {
+        if let Some(number) = p.reminder_until_task {
+            if other_row(&result.tasks, index, number)?
+                .due_phrase
+                .is_none()
+            {
+                return Err("Use the number of the task with the quoted event deadline.".into());
+            }
         }
     }
     result.uncovered = uncovered(source, &result.tasks);
@@ -450,7 +485,8 @@ fn find_targets(db: &Connection, query: &str) -> Result<Value> {
     Ok(serde_json::to_value(targets)?)
 }
 
-fn task(row: &Row) -> Result<Value> {
+fn task(rows: &[Row], index: usize) -> Result<Value> {
+    let row = &rows[index];
     let title = row.title.trim();
     if title.is_empty() || !row.question.is_empty() {
         return Err("Review the selected tasks and resolve each question.".into());
@@ -485,8 +521,27 @@ fn task(row: &Row) -> Result<Value> {
         crate::domain::reminder_times(&times)?;
         input["reminderTimes"] = times;
     }
-    if !row.reminder_rules.is_empty() {
-        input["reminderRules"] = json!(row.reminder_rules);
+    let mut rules = row.reminder_rules.clone();
+    if let Some(number) = row.reminder_until_task {
+        let event = other_row(rows, index, number)?;
+        if event.date.is_empty() || event.time.is_empty() {
+            return Err("Set the event date and time or clear the reminder cutoff.".into());
+        }
+        // Freeze the reviewed event time when creating the independent tasks.
+        let until = wall_date(&event.date, &event.time)?;
+        let mut daily = rules
+            .iter_mut()
+            .filter(|rule| rule["kind"] == "daily")
+            .peekable();
+        if daily.peek().is_none() {
+            return Err("Only daily reminders can use reminderUntilTask.".into());
+        }
+        for rule in daily {
+            rule["until"] = json!(until);
+        }
+    }
+    if !rules.is_empty() {
+        input["reminderRules"] = json!(rules);
     }
     if !row.offset.is_empty() {
         if due.is_none() && row.operation != "update" {
@@ -515,8 +570,13 @@ fn apply_rows(db: &mut Connection, draft: &Draft) -> Result<Vec<String>> {
         return Err("Review the unprocessed text before saving.".into());
     }
     // Validate every target against the same snapshot before two rows edit the same task.
-    let selected: Vec<_> = draft.rows.iter().filter(|r| r.selected).collect();
-    for row in &selected {
+    let selected: Vec<_> = draft
+        .rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.selected)
+        .collect();
+    for (_, row) in &selected {
         if matches!(row.operation.as_str(), "subtask" | "update") {
             let target = row.target.as_ref().ok_or("Select an existing task.")?;
             let record = crate::domain::dispatch(db, "task:get", &[json!(target.id)])?;
@@ -530,8 +590,8 @@ fn apply_rows(db: &mut Connection, draft: &Draft) -> Result<Vec<String>> {
     }
     let group = crate::domain::UserActionGroup::start(db)?;
     let mut ids = Vec::new();
-    for row in selected {
-        let mut input = task(row)?;
+    for (index, row) in selected {
+        let mut input = task(&draft.rows, index)?;
         let channel = match row.operation.as_str() {
             "" | "create" => "task:create",
             "update" | "subtask" => {
@@ -726,6 +786,67 @@ mod tests {
     }
 
     #[test]
+    fn capture_bounds_daily_rules() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::domain::initialize(&mut db).unwrap();
+        let event = json!({"title":"Exam","selected":true,"date":"2040-06-05","time":"11:45","evidence":"Exam","question":"","interval":"","offset":""});
+        let practice = json!({"title":"Study","selected":true,"date":"","time":"","evidence":"Study","question":"","interval":"","offset":"",
+            "reminderUntilTask":1,"reminderRules":[{"kind":"daily","time":"10:00"},{"kind":"daily","time":"20:00"}]});
+        let mut draft: Draft = serde_json::from_value(
+            json!({"id":Uuid::new_v4(),"revision":1,"text":"Exam. Study.","rows":[event,practice]}),
+        )
+        .unwrap();
+        let rev = Revision {
+            id: draft.id,
+            revision: 1,
+        };
+        draft.rows[0].time.clear();
+        save(&db, &draft).unwrap();
+        assert!(apply(&mut db, &rev, CaptureAction::Tasks).is_err());
+        let count: i64 = db
+            .query_row("SELECT count(*) FROM tasks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+
+        draft.rows[0].time = "11:45".into();
+        draft.revision += 1;
+        save(&db, &draft).unwrap();
+        let ids = apply(
+            &mut db,
+            &Revision {
+                revision: draft.revision,
+                ..rev
+            },
+            CaptureAction::Tasks,
+        )
+        .unwrap();
+        assert_eq!(ids.len(), 2);
+        let task = crate::domain::dispatch(&mut db, "task:get", &[json!(ids[1])]).unwrap();
+        assert!(
+            task["dueDate"].is_null()
+                && task["plannedDate"].is_null()
+                && task["parentId"].is_null()
+        );
+        let rules = task["reminderRules"].as_array().unwrap();
+        assert_eq!(rules.len(), 2);
+        let until: DateTime<FixedOffset> = wall_date("2040-06-05", "11:45")
+            .unwrap()
+            .unwrap()
+            .parse()
+            .unwrap();
+        for rule in rules {
+            assert_eq!(
+                rule["until"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<DateTime<FixedOffset>>()
+                    .unwrap(),
+                until
+            );
+        }
+    }
+
+    #[test]
     fn daily_rules_need_own_quote() {
         let schedule = "каждый день в 9 утра и в 7 вечера";
         let source = format!("Доклад в четверг. Напоминай {schedule} репетировать.");
@@ -818,6 +939,28 @@ mod tests {
             .as_deref()
             .is_some_and(|s| s.to_lowercase().contains("пятниц")));
         assert_eq!(rich.tasks[0].priority.as_deref(), Some("high"));
+        let exam = extract(&p, "надо подготовиться к экзамену по вождению (он во вторник в 11:45 по мск). Поставь напоминания мне на каждый день в 10 утра и в 20 вечера повторять пдд на pdd.ru").await.unwrap();
+        assert_eq!(exam.tasks.len(), 2);
+        assert_eq!(exam.tasks[1].reminder_until_task, Some(1));
+        assert_eq!(
+            exam.tasks[1].reminder_rules,
+            [
+                json!({"kind":"daily","time":"10:00"}),
+                json!({"kind":"daily","time":"20:00"})
+            ]
+        );
+        let unrelated = extract(
+            &p,
+            "Звонок с Олей во вторник в 14:00. Еще напоминай ежедневно в 9 утра поливать цветы.",
+        )
+        .await
+        .unwrap();
+        assert_eq!(unrelated.tasks.len(), 2);
+        assert_eq!(
+            unrelated.tasks[1].reminder_rules,
+            [json!({"kind":"daily","time":"09:00"})]
+        );
+        assert_eq!(unrelated.tasks[1].reminder_until_task, None);
         state.stop();
     }
 

@@ -423,8 +423,8 @@ export function QuickAddApp() {
           error ? 'border-destructive/60 shadow-destructive/10' : '',
         ].join(' ')}
       >
-        {/* Title input row */}
-        <div className="flex items-center gap-2 px-3 h-[50px]">
+        {/* Tauri lets the row move the window while inputs and buttons keep their mouse events. */}
+        <div data-tauri-drag-region="deep" className="flex items-center gap-2 px-3 h-[50px]">
           <button type="button" aria-label={t("Open Takt")} title={t("Open Takt")}
             className="size-7 shrink-0 rounded-md focus-visible:ring-1 focus-visible:ring-ring"
             onClick={() => { void window.quickAdd.openMain().catch(reason => setCaptureError(String(reason))); }}>

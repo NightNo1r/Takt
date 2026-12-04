@@ -7,7 +7,18 @@ import { ReminderRulesEditor } from '../ReminderRulesEditor';
 const FIELD = 'rounded border border-border bg-background px-1 py-0.5';
 const BUTTON = 'rounded px-2 py-1 hover:bg-accent disabled:opacity-45';
 
-export function CaptureOptions({ row, edit }: { row: CaptureRow; edit: (patch: Partial<CaptureRow>) => void }) {
+function PlanField({ type, value, onChange }: { type: 'date' | 'time'; value?: string; onChange: (value: string) => void }) {
+  const t = useT();
+  // WebKit can paint a sample time when a native picker has no value.
+  return <label>{t(type === 'date' ? 'Plan date' : 'Plan time')} <span className="relative inline-flex">
+    <input type={type} className={`${FIELD} peer`} value={value ?? ''} onChange={e => onChange(e.target.value)} />
+    {!value && <span aria-hidden="true" className="pointer-events-none absolute inset-px rounded bg-background px-1 py-0.5 text-muted-foreground peer-focus:hidden">
+      {t(type === 'date' ? 'YYYY-MM-DD' : 'HH:MM')}
+    </span>}
+  </span></label>;
+}
+
+export function CaptureOptions({ row, rows, edit }: { row: CaptureRow; rows: CaptureRow[]; edit: (patch: Partial<CaptureRow>) => void }) {
   const t = useT();
   const operation = row.operation || 'create';
   const [targets, setTargets] = useState<CaptureTarget[]>([]);
@@ -27,19 +38,31 @@ export function CaptureOptions({ row, edit }: { row: CaptureRow; edit: (patch: P
     return () => { current = false; clearTimeout(timer); };
   }, [operation, query, row.target]);
 
+  const dailyTimes = row.reminderRules?.filter(rule => rule.kind === 'daily').map(rule => rule.time) ?? [];
+  const deadlines = rows.map((event, i) => ({ event, number: i + 1 }))
+    .filter(({ event, number }) => event !== row && ((event.date && event.time) || number === row.reminderUntilTask));
   const hasExtras = Boolean(row.planDate || row.recurrence || row.priority || row.reminderTimes
     || row.reminderRules?.length || operation !== 'create');
   return <details open={hasExtras || undefined}>
     <summary className="cursor-pointer">{t("Planning, reminders and existing tasks")}</summary>
     <div className="mt-2 flex flex-wrap items-center gap-2">
-      <label>{t("Plan date")} <input type="date" className={FIELD} value={row.planDate ?? ''} onChange={e => edit({ planDate: e.target.value })} /></label>
-      <label>{t("Plan time")} <input type="time" className={FIELD} value={row.planTime ?? ''} onChange={e => edit({ planTime: e.target.value })} /></label>
+      <PlanField type="date" value={row.planDate} onChange={planDate => edit({ planDate })} />
+      <PlanField type="time" value={row.planTime} onChange={planTime => edit({ planTime })} />
       <label>{t("Priority")} <select className={FIELD} value={row.priority ?? ''} onChange={e => edit({ priority: e.target.value })}>
         <option value="">{t("Unspecified")}</option>{['low', 'medium', 'high'].map(p => <option key={p} value={p}>{t(p)}</option>)}
       </select></label>
       <label>{t("Task recurrence")} <input className={FIELD} placeholder={t("e.g. every 2 weeks")} value={row.recurrence ?? ''} onChange={e => edit({ recurrence: e.target.value })} /></label>
       <label>{t("Alerts on due day")} <input className={FIELD} placeholder="09:00, 18:00" value={row.reminderTimes ?? ''} onChange={e => edit({ reminderTimes: e.target.value })} /></label>
-      <ReminderRulesEditor rules={row.reminderRules ?? []} hasPlan={Boolean(row.planDate) || operation === 'update'} hasDue={Boolean(row.date) || operation === 'update'} onChange={reminderRules => edit({ reminderRules })} />
+      {dailyTimes.length > 0 && <span>{t('Daily at {time}', { time: dailyTimes.join(', ') })}</span>}
+      {dailyTimes.length > 0 && deadlines.length > 0 && <label>{t('Stop daily reminders')} <select className={FIELD}
+        aria-label={t('Stop daily reminders')} value={row.reminderUntilTask ?? ''}
+        onChange={e => edit({ reminderUntilTask: Number(e.target.value) || null })}>
+        <option value="">{t('No end')}</option>
+        {deadlines.map(({ event, number }) => <option key={number} value={number}>{event.title} · {event.date} {event.time}</option>)}
+      </select></label>}
+      <ReminderRulesEditor rules={row.reminderRules ?? []} hasPlan={Boolean(row.planDate) || operation === 'update'} hasDue={Boolean(row.date) || operation === 'update'} onChange={reminderRules => edit({
+        reminderRules, reminderUntilTask: reminderRules.some(rule => rule.kind === 'daily') ? row.reminderUntilTask : null,
+      })} />
       <label>{t("Action")} <select className={FIELD} value={operation}
         onChange={e => edit({ operation: e.target.value as CaptureAction, target: null })}>
         <option value="create">{t("Create task")}</option><option value="update">{t("Update existing task")}</option><option value="subtask">{t("Create subtask")}</option>
@@ -83,7 +106,7 @@ export function CaptureHistory({ back, open, canOpen }: {
       setSources(list => list.filter(source => source.id !== id));
     } catch (reason) { setError(String(reason)); }
   }
-  return <><header className="flex items-center justify-between"><h1>{t("Saved capture sources")}</h1><button className={BUTTON} onClick={back}>{t("Back")}</button></header>
+  return <><header data-tauri-drag-region="deep" className="flex select-none items-center justify-between"><h1>{t("Saved capture sources")}</h1><button className={BUTTON} onClick={back}>{t("Back")}</button></header>
     {!canOpen && <p className="text-xs text-muted-foreground">{t("Finish or save your current draft before reopening a source.")}</p>}
     <div className="space-y-2 overflow-auto text-xs">{sources.map(source => <article key={source.id} className="rounded border border-border p-2">
       <div className="flex justify-between"><time>{new Date(source.at).toLocaleString(getLocale())}</time><button className={BUTTON} onClick={() => void forget(source.id)}>{t("Delete source")}</button></div>

@@ -205,6 +205,18 @@ impl Rule {
             .any(|&(first, step)| at >= first && (at - first) % step == 0)
     }
 
+    // Finite calendars can exhaust a page before it fills. Stop scanning at the last cutoff.
+    fn calendar_end(&self, end: i64) -> i64 {
+        self.calendar
+            .iter()
+            .map(|spec| match spec {
+                ReminderSpec::Daily { until: Some(until), .. } => until.timestamp().min(end),
+                _ => end,
+            })
+            .max()
+            .unwrap_or(end)
+    }
+
     // Resolve each matching wall clock on its own date, including DST gaps and overlaps.
     fn calendar_slots(&self, from: i64, end: i64) -> BTreeSet<i64> {
         let mut result = BTreeSet::new();
@@ -239,7 +251,7 @@ impl Rule {
                         );
                         continue;
                     }
-                    ReminderSpec::Daily { time } => time,
+                    ReminderSpec::Daily { time, .. } => time,
                     ReminderSpec::Weekly { weekdays, time }
                         if weekdays.contains(&(day.weekday().number_from_monday() as u8)) =>
                     {
@@ -248,9 +260,13 @@ impl Rule {
                     ReminderSpec::Monthly { day: n, time } if day.day() == u32::from(*n) => time,
                     _ => continue,
                 };
-                if let Some(at) = dates::due(&format!("{day}T{time}")).map(|d| d.timestamp()) {
-                    if (from..=end).contains(&at) {
-                        result.insert(at);
+                if let Some(slot) = dates::due(&format!("{day}T{time}")) {
+                    if matches!(spec, ReminderSpec::Daily { until: Some(end), .. } if slot >= *end)
+                    {
+                        continue;
+                    }
+                    if (from..=end).contains(&slot.timestamp()) {
+                        result.insert(slot.timestamp());
                     }
                 }
             }
@@ -266,6 +282,7 @@ impl Rule {
     fn queued_calendar(&self, from: i64, end: i64, limit: usize) -> BTreeSet<i64> {
         let mut slots = BTreeSet::new();
         let mut from = from.max(self.calendar_from);
+        let end = self.calendar_end(end);
         while !self.calendar.is_empty() && from <= end && slots.len() < limit {
             let stop = end.min(from + 86_400 - 1);
             slots.extend(
@@ -426,8 +443,9 @@ impl Rule {
         }
         // Count dense windows in bounded batches even after years offline.
         let mut from = self.started.max(self.calendar_from);
-        while !self.calendar.is_empty() && from <= end {
-            let stop = end.min(from + HORIZON - 1);
+        let calendar_end = self.calendar_end(end);
+        while !self.calendar.is_empty() && from <= calendar_end {
+            let stop = calendar_end.min(from + HORIZON - 1);
             for at in self.calendar_slots(from, stop) {
                 if !self.fixed.contains_key(&at) {
                     count_other(at);
