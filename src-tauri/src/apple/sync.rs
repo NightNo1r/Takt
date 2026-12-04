@@ -1,3 +1,5 @@
+mod signals;
+
 use super::alarm::{Alarm, Mirror, Schedule};
 use super::{dates, local_edit, lock_db, setting, write_setting};
 use anyhow::{bail, ensure, Context, Result};
@@ -74,6 +76,7 @@ struct Reminder {
     reminder_id: String,
     external_id: Option<String>,
     task_id: Option<String>,
+    signal_at: Option<i64>,
     title: String,
     notes: Option<String>,
     due_date: Option<String>,
@@ -86,6 +89,11 @@ struct Reminder {
 }
 
 impl Reminder {
+    fn signal_target(&self, list: &str) -> Value {
+        json!({"listId":list, "reminderId":self.reminder_id, "modified":self.modified,
+            "taskId":self.task_id, "signalAt":self.signal_at})
+    }
+
     fn priority(&self) -> &'static str {
         match self.priority {
             1..=4 => "high",
@@ -255,6 +263,7 @@ pub(super) fn select_list(
 
 struct Index<'a> {
     ids: HashMap<&'a str, &'a Reminder>,
+    signals: HashMap<&'a str, Vec<&'a Reminder>>,
     external: HashMap<&'a str, Option<&'a Reminder>>,
     tasks: HashMap<String, Option<&'a Reminder>>,
 }
@@ -263,10 +272,17 @@ impl<'a> Index<'a> {
     fn new(rows: &'a [Reminder]) -> Self {
         let mut index = Self {
             ids: HashMap::new(),
+            signals: HashMap::new(),
             external: HashMap::new(),
             tasks: HashMap::new(),
         };
         for r in rows {
+            if r.signal_at.is_some() {
+                if let Some(task) = r.task_id.as_deref() {
+                    index.signals.entry(task).or_default().push(r);
+                }
+                continue;
+            }
             index.ids.insert(&r.reminder_id, r);
             if let Some(ext) = r.external_id.as_deref().filter(|s| !s.is_empty()) {
                 // Some recurring reminders share an external identifier. Never write to an ambiguous match.
@@ -342,11 +358,16 @@ fn reconcile_task(
     id: &str,
     link: Option<&Link>,
     remote: Option<&Reminder>,
+    entries: &[&Reminder],
     opt: &SyncOptions<'_>,
     native: &impl Fn(&str, Value) -> Result<Value>,
 ) -> Result<bool> {
     let task = get_task(db, id)?;
     let push = opt.mode != Mode::Pull;
+    if push && (task.as_ref().is_none_or(Task::terminal) || remote.is_some_and(|r| r.is_completed))
+    {
+        signals::remove_open(entries, opt.list, native)?;
+    }
     let Some(reminder) = remote else {
         if let Some(link) = link {
             if let Some(task) = task.filter(|t| !t.terminal()) {
@@ -367,6 +388,9 @@ fn reconcile_task(
                     }
                     return Ok(false);
                 }
+                if push {
+                    signals::remove_open(entries, opt.list, native)?;
+                }
                 local_edit(db, |db| {
                     edit(db, opt.cancel, json!(task.id))?;
                     forget(db, id)
@@ -375,14 +399,16 @@ fn reconcile_task(
             }
             forget(db, id)?;
         } else if let Some(task) = task.filter(|t| push && t.included(&opt.filter)) {
-            let mirror = Mirror::from_task(db, id, task.schedule.alarms(task.due.as_deref()))?;
-            let mut payload = task.outbound(opt.list)?;
-            payload["alarms"] = json!(mirror.effective());
-            let created = native("create", payload)?;
+            let created = native("create", task.outbound(opt.list)?)?;
+            let mut mirror = Mirror {
+                fixed: task.schedule.alarms(task.due.as_deref()),
+                ..Mirror::default()
+            };
             let rid = created["reminderId"]
                 .as_str()
                 .context("Missing created reminder identifier")?;
             save_link(db, id, rid, created["externalId"].as_str(), &mirror)?;
+            signals::publish(db, &task, opt.list, entries, &mut mirror, native)?;
         }
         return Ok(false);
     };
@@ -420,19 +446,28 @@ fn reconcile_task(
         .is_some_and(|v| v != task.revision);
     let send = push && (dirty || opt.mode == Mode::Force);
     if push && !task.included(&opt.filter) && (send || opt.mode == Mode::Filter) {
+        signals::remove_open(entries, opt.list, native)?;
         native("delete", target)?;
         forget(db, id)?;
         return Ok(false);
     }
     let different = reminder.differs(&task);
     let local_alarms = task.schedule.alarms(task.due.as_deref());
-    let base: Option<Mirror> = link
-        .and_then(|l| l.alarms.as_deref())
-        .map(serde_json::from_str)
-        .transpose()?;
-    let mut mirror = Mirror::from_task(db, id, local_alarms.clone())?;
-    // Generated alarms stay separate from editable one-off alarms across syncs and restarts.
-    let prior = base.as_ref().map(|b| &b.rolling).unwrap_or(&mirror.rolling);
+    let base: Mirror = match link.and_then(|l| l.alarms.as_deref()) {
+        Some(snapshot) => serde_json::from_str(snapshot)?,
+        None => {
+            // Recover an old primary saved to EventKit before its alarm snapshot reached SQLite.
+            let rolling =
+                super::notifications::cloud_repeats(db, id, chrono::Utc::now().timestamp())?
+                    .into_iter()
+                    .map(|epoch| Alarm::Absolute { epoch })
+                    .collect();
+            Mirror {
+                rolling,
+                ..Mirror::default()
+            }
+        }
+    };
     let mut alarms = reminder.alarms.clone();
     let effective_due = if send {
         task.due.as_deref()
@@ -441,35 +476,18 @@ fn reconcile_task(
     };
     alarms.retain(|a| task.schedule.allowed(a, effective_due));
     alarms.retain(|a| {
-        !prior.contains(a)
-            || base.as_ref().is_some_and(|b| b.fixed.contains(a))
-            || local_alarms.contains(a)
+        !base.rolling.contains(a) || base.fixed.contains(a) || local_alarms.contains(a)
     });
+    let mut mirror = base;
     if push {
-        match &base {
-            Some(base) => {
-                for removed in base.fixed.difference(&local_alarms) {
-                    alarms.remove(removed);
-                }
-                alarms.extend(local_alarms.difference(&base.fixed).cloned());
-            }
-            None => alarms.extend(local_alarms.iter().cloned()),
+        for removed in mirror.fixed.difference(&local_alarms) {
+            alarms.remove(removed);
         }
+        alarms.extend(local_alarms.difference(&mirror.fixed).cloned());
+        mirror.rolling.clear();
     }
     mirror.fixed = alarms.clone();
-    let mut effective = mirror.effective();
-    if let Some(base) = &base {
-        // Respect a phone-side deletion of a projected time while it stays in the rolling window.
-        for missing in base.rolling.difference(&reminder.alarms) {
-            if !alarms.contains(missing) {
-                effective.remove(missing);
-            }
-        }
-        if !push {
-            mirror.rolling.clone_from(&base.rolling);
-        }
-    }
-    let push_alarms = push && effective != reminder.alarms;
+    let push_alarms = push && alarms != reminder.alarms;
     let pull_alarms = alarms != local_alarms;
     let changed = (different && !send) || pull_alarms;
     if push_alarms || send {
@@ -477,7 +495,7 @@ fn reconcile_task(
         if push_alarms || different || payload["notes"].as_str() != reminder.notes.as_deref() {
             payload["alarmOnly"] = json!(!send);
             if push_alarms {
-                payload["alarms"] = json!(effective);
+                payload["alarms"] = json!(alarms);
             } else {
                 payload.as_object_mut().unwrap().remove("alarms");
             }
@@ -518,6 +536,16 @@ fn reconcile_task(
             &mirror,
         )
     })?;
+    if push {
+        let task = if changed {
+            get_task(db, id)?.context("Synced task disappeared")?
+        } else {
+            task
+        };
+        if task.included(&opt.filter) {
+            signals::publish(db, &task, opt.list, entries, &mut mirror, native)?;
+        }
+    }
     Ok(changed)
 }
 
@@ -611,7 +639,12 @@ pub(super) fn reconcile(
     for (id, link, remote) in resolved {
         ensure!(!interrupted(), "Reminders sync interrupted");
         let mut conn = lock_db(db)?;
-        let result = reconcile_task(&mut conn, id, link, remote, &opt, native);
+        let entries = index
+            .signals
+            .get(id.as_str())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let result = reconcile_task(&mut conn, id, link, remote, entries, &opt, native);
         super::task_sync_error(
             &conn,
             "reminders",
@@ -628,7 +661,8 @@ pub(super) fn reconcile(
     if import {
         for r in &fetched {
             ensure!(!interrupted(), "Reminders sync interrupted");
-            if consumed.contains(r.reminder_id.as_str()) || r.is_completed {
+            if r.signal_at.is_some() || consumed.contains(r.reminder_id.as_str()) || r.is_completed
+            {
                 continue;
             }
             let mut conn = lock_db(db)?;
@@ -660,7 +694,7 @@ pub(super) fn reconcile(
                     r.external_id.as_deref(),
                     &Mirror {
                         fixed: r.alarms.clone(),
-                        rolling: BTreeSet::new(),
+                        ..Mirror::default()
                     },
                 )
             });

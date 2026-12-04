@@ -9,6 +9,7 @@ private let notificationPrefix = "dev.takt.desktop.task."
 private let taskCategory = "dev.takt.desktop.task-actions"
 private let taskActions = [("done", "Mark done", "Выполнено"), ("30m", "In 30 minutes", "Через 30 минут"), ("2h", "In 2 hours", "Через 2 часа"), ("tomorrow", "Tomorrow at 09:00", "Завтра в 09:00")]
 private let taskURLPrefix = "takt://task/"
+private let signalURLPrefix = "takt://signal/"
 
 private struct AppleError: LocalizedError {
     let message: String
@@ -281,8 +282,15 @@ private final class Reminders {
             fields["dueDate"] = dateText(reminder.dueDateComponents)
             fields["alarms"] = (reminder.alarms ?? []).compactMap(alarmFields)
             fields["recurrence"] = recurrence(reminder.recurrenceRules?.first)
-            if let url = reminder.url?.absoluteString, url.hasPrefix(taskURLPrefix) {
-                fields["taskId"] = String(url.dropFirst(taskURLPrefix.count))
+            if let url = reminder.url?.absoluteString {
+                if url.hasPrefix(taskURLPrefix) {
+                    fields["taskId"] = String(url.dropFirst(taskURLPrefix.count))
+                } else if url.hasPrefix(signalURLPrefix) {
+                    let parts = url.dropFirst(signalURLPrefix.count).split(separator: "/")
+                    guard parts.count == 2, let at = Int64(parts[1]) else { return fields }
+                    fields["taskId"] = String(parts[0])
+                    fields["signalAt"] = at
+                }
             }
             return fields
         }
@@ -303,12 +311,17 @@ private final class Reminders {
         AppleEvents.shared.watch(store, for: .reminder)
         if op == "fetch" { return try fetch(calendar) }
 
+        let signalAt = fields["signalAt"] as? Int64
+        let signalURL = try signalAt.map { at in
+            signalURLPrefix + (try value(fields, "taskId")) + "/" + String(at)
+        }
         let reminder: EKReminder
         if op == "create" {
             reminder = EKReminder(eventStore: store)
             reminder.calendar = calendar
             // Recover an interrupted create before retrying or importing.
-            reminder.url = URL(string: taskURLPrefix + (try value(fields, "taskId")))
+            let marker = try signalURL ?? (taskURLPrefix + value(fields, "taskId"))
+            reminder.url = URL(string: marker)
         } else {
             let id = try value(fields, "reminderId")
             guard let item = store.calendarItem(withIdentifier: id) as? EKReminder,
@@ -320,6 +333,9 @@ private final class Reminders {
                abs(expected - actual.timeIntervalSince1970) > 0.000_001 {
                 throw AppleError("Reminder changed during sync")
             }
+            if let signalURL, item.url?.absoluteString != signalURL {
+                throw AppleError("Scheduled reminder changed during sync")
+            }
             reminder = item
         }
         switch op {
@@ -327,10 +343,20 @@ private final class Reminders {
             if fields["alarmOnly"] as? Bool != true {
                 reminder.title = fields["title"] as? String ?? ""
                 reminder.notes = fields["notes"] as? String
-                reminder.dueDateComponents = try due(fields["dueDate"] as? String)
+                if let signalAt {
+                    let instant = Date(timeIntervalSince1970: Double(signalAt))
+                    reminder.dueDateComponents = Calendar(identifier: .gregorian).dateComponents(
+                        [.timeZone, .year, .month, .day, .hour, .minute, .second], from: instant)
+                } else {
+                    reminder.dueDateComponents = try due(fields["dueDate"] as? String)
+                }
                 reminder.priority = fields["priority"] as? Int ?? 0
             }
             if let alarms = fields["alarms"] as? [Fields] { try applyAlarms(alarms, to: reminder) }
+            try store.save(reminder, commit: true)
+        case "rename-signal":
+            guard signalURL != nil else { throw AppleError("Missing signal identity") }
+            reminder.title = try value(fields, "title")
             try store.save(reminder, commit: true)
         case "complete":
             reminder.isCompleted = true

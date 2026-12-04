@@ -37,16 +37,23 @@ impl FakeStore {
                 self.count.set(seq);
                 let id = format!("device-{seq}");
                 let mut row = input;
+                if let Some(at) = row["signalAt"].as_i64() {
+                    row["dueDate"] = json!(chrono::DateTime::from_timestamp(at, 0)
+                        .unwrap()
+                        .to_rfc3339());
+                }
                 row["reminderId"] = json!(id);
                 row["externalId"] = json!(format!("cloud-{seq}"));
                 row["isCompleted"] = json!(false);
                 rows.insert(id, row.clone());
                 Ok(row)
             }
-            "update" | "delete" | "complete" => {
+            "update" | "delete" | "complete" | "rename-signal" => {
                 let id = input["reminderId"].as_str().unwrap();
                 let row = rows.get_mut(id).context("Unknown reminder")?;
-                if op == "update" {
+                if op == "rename-signal" {
+                    row["title"] = input["title"].clone();
+                } else if op == "update" {
                     if let Some(alarms) = input.get("alarms") {
                         row["alarms"] = alarms.clone();
                     }
@@ -1033,7 +1040,7 @@ fn alarms_merge_without_losing_clocks() {
         ] {
             assert!(actual.contains(&expected));
         }
-        assert!(actual.len() > 3);
+        assert_eq!(actual.len(), 3);
         row["alarms"] = json!([{"epoch":clock},{"minutes":4320},{"epoch":extra}]);
     }
     f.edit("task:update", json!({"id":id,"title":"Local rename"}));
@@ -1121,47 +1128,134 @@ fn unchanged_interval_retains_phase() {
 }
 
 #[test]
-fn rolling_cloud_alarms_are_finite() {
+fn cloud_signals_are_separate() {
     let f = Fixture::new();
     f.set(sync::FILTER, "all");
     let task = f.edit(
         "task:create",
-        json!({"title":"Phone","reminderIntervalMinutes":120}),
+        json!({"title":"Study","reminderIntervalMinutes":120}),
     );
+    let id = &task["id"];
     f.sync();
-    let initial = f.store.rows.borrow()["device-1"]["alarms"].clone();
-    assert_eq!(initial.as_array().unwrap().len(), 32);
-    let clocks: Vec<_> = initial
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|a| a["epoch"].as_i64().unwrap())
-        .collect();
+    let signals = || -> BTreeMap<i64, String> {
+        f.store
+            .rows
+            .borrow()
+            .iter()
+            .filter_map(|(rid, row)| Some((row["signalAt"].as_i64()?, rid.clone())))
+            .collect()
+    };
+    let initial = signals();
+    assert_eq!(initial.len(), 32);
+    let clocks: Vec<_> = initial.keys().copied().collect();
     assert!(clocks.windows(2).all(|p| p[1] - p[0] == 7200));
-    assert!(!f.sync());
-    // Deleting one projected alert on the phone must survive a refresh.
-    f.store.rows.borrow_mut().get_mut("device-1").unwrap()["alarms"]
-        .as_array_mut()
+    // Simulate an existing profile whose old iCloud reminder kept only some of its alarms.
+    let old: Vec<_> = clocks.iter().map(|at| json!({"epoch":at})).collect();
+    f.store
+        .rows
+        .borrow_mut()
+        .retain(|_, row| row["signalAt"].is_null());
+    f.store.rows.borrow_mut().get_mut("device-1").unwrap()["alarms"] = json!(&old[1..3]);
+    lock_db(&f.db)
         .unwrap()
-        .remove(0);
-    assert!(!f.sync());
-    assert_eq!(
-        f.store.rows.borrow()["device-1"]["alarms"]
-            .as_array()
-            .unwrap()
-            .len(),
-        31
-    );
-    assert_eq!(
-        f.edit("task:get", task["id"].clone())["reminderRules"],
-        json!([])
-    );
+        .execute(
+            "UPDATE reminders_mapping SET alarm_snapshot=?",
+            [json!({"fixed":[],"rolling":old}).to_string()],
+        )
+        .unwrap();
+    f.run(sync::Mode::Pull).unwrap();
+    f.sync();
+    let migrated = signals();
+    assert_eq!(migrated.keys().copied().collect::<Vec<_>>(), clocks);
+    assert_eq!(f.store.rows.borrow()["device-1"]["alarms"], json!([]));
+    let first = &migrated[&clocks[0]];
+    let second = &migrated[&clocks[1]];
+    let row = f.store.rows.borrow()[first].clone();
+    assert!(row["dueDate"].is_string());
+    assert_eq!(row["alarms"], json!([{"epoch":clocks[0]}]));
+    // Removing or checking a single entry must not recreate it or close its source task.
+    f.store.rows.borrow_mut().remove(first);
+    f.store.rows.borrow_mut().get_mut(second).unwrap()["isCompleted"] = true.into();
+    f.sync();
+    f.sync();
+    assert_eq!(signals().len(), 31);
+    assert_eq!(f.tasks().len(), 1);
+    assert_eq!(f.edit("task:get", id.clone())["status"], "inbox");
     f.edit(
         "task:update",
-        json!({"id":task["id"],"reminderIntervalMinutes":null}),
+        json!({"id":id,"reminderIntervalMinutes":null}),
     );
     f.sync();
-    assert_eq!(f.store.rows.borrow()["device-1"]["alarms"], json!([]));
+    assert_eq!(signals().len(), 1);
+    assert_eq!(f.store.rows.borrow()[second]["isCompleted"], true);
+}
+
+#[test]
+fn cloud_signals_follow_source() {
+    let owner = Fixture::new();
+    owner.set(sync::FILTER, "all");
+    let task = owner.edit(
+        "task:create",
+        json!({"title":"Study","reminderIntervalMinutes":120}),
+    );
+    owner.sync();
+    let before = owner.store.rows.borrow().clone();
+    let peer = Fixture::new();
+    peer.set(sync::FILTER, "all");
+    *peer.store.rows.borrow_mut() = before.clone();
+    peer.sync();
+    peer.sync();
+    assert_eq!(peer.tasks().len(), 1);
+    assert_eq!(*peer.store.rows.borrow(), before);
+
+    let id = task["id"].clone();
+    owner.edit("task:update", json!({"id":id,"title":"Practice"}));
+    owner.sync();
+    assert!(owner
+        .store
+        .rows
+        .borrow()
+        .values()
+        .all(|r| r["title"] == "Practice"));
+    owner.edit("task:complete", id);
+    owner.sync();
+    assert_eq!(owner.store.rows.borrow().len(), 1);
+    assert_eq!(owner.store.rows.borrow()["device-1"]["isCompleted"], true);
+}
+
+#[test]
+fn signal_retry_after_schedule_edit() {
+    let f = Fixture::new();
+    f.set(sync::FILTER, "all");
+    let task = f.edit(
+        "task:create",
+        json!({"title":"Study","reminderIntervalMinutes":120}),
+    );
+    // The device saved a signal before the bridge could confirm the write.
+    let result = sync::reconcile(
+        &f.db,
+        LIST,
+        sync::Mode::Sync,
+        &|op, fields| {
+            let signal = op == "create" && fields["signalAt"].is_i64();
+            let reply = f.store.call(op, fields)?;
+            if signal {
+                bail!("interrupted");
+            }
+            Ok(reply)
+        },
+        &mut false,
+        &|| false,
+    );
+    assert!(result.is_err());
+    assert_eq!(f.store.rows.borrow().len(), 2);
+    f.edit(
+        "task:update",
+        json!({"id":task["id"], "reminderIntervalMinutes":null}),
+    );
+    f.sync();
+    assert_eq!(f.store.rows.borrow().len(), 1);
+    assert_eq!(f.link_count(), 1);
 }
 
 #[test]

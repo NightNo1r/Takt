@@ -2,7 +2,6 @@ use super::dates;
 use crate::domain::ReminderSpec;
 use anyhow::{Context, Result};
 use chrono::{DateTime, SecondsFormat};
-use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -18,22 +17,13 @@ pub(super) enum Alarm {
 #[derive(Default, Deserialize, Serialize)]
 pub(super) struct Mirror {
     pub fixed: BTreeSet<Alarm>,
+    // Older versions attached these generated alarms to the primary reminder.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub rolling: BTreeSet<Alarm>,
-}
-
-impl Mirror {
-    pub fn from_task(db: &Connection, task: &str, fixed: BTreeSet<Alarm>) -> Result<Self> {
-        let rolling =
-            super::notifications::cloud_repeats(db, task, chrono::Utc::now().timestamp())?
-                .into_iter()
-                .map(|epoch| Alarm::Absolute { epoch })
-                .collect();
-        Ok(Self { fixed, rolling })
-    }
-
-    pub fn effective(&self) -> BTreeSet<Alarm> {
-        self.fixed.union(&self.rolling).cloned().collect()
-    }
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub signals: BTreeSet<i64>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub publishing: BTreeSet<i64>,
 }
 
 #[derive(Default)]
