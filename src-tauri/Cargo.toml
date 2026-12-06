@@ -1,6 +1,6 @@
 [package]
 name = "takt"
-version = "1.0.0"
+version = "1.0.1"
 description = "Local-first task manager, notes and personal assistant"
 edition = "2021"
 rust-version = "1.92"
